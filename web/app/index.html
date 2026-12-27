@@ -14,6 +14,7 @@ input{flex:1;min-width:0;border:0;outline:0;background:transparent;padding:0 13p
 .tip{font-size:14px;color:#795e68;margin-top:12px;line-height:1.65}.foot{color:#968b86;font-size:12px;margin-top:30px}
 .book{display:block;text-decoration:none;color:#263039;background:#fff;border:1px solid #ffe0e8;border-radius:18px;padding:15px;margin-top:12px;text-align:left;box-shadow:0 3px 10px #d9aab51c}.book b{color:#d83e68}
 .history-more{display:none}.history-more.open{display:block}.history-toggle{border:0;background:transparent;color:#d83e68;font:700 13px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;padding:10px 14px;margin-top:8px;cursor:pointer}
+.auto-toggle{border:0;background:transparent;color:#a06a79;font:600 13px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;padding:6px 10px;margin-top:6px;cursor:pointer}.auto-panel{text-align:left;margin-top:8px}.auto-title{font-weight:800;color:#3b3235}.auto-panel input{width:100%;border:1px solid #ffd3df;border-radius:14px;padding:12px;margin-top:12px;outline:none}.auto-actions{display:flex;gap:10px;margin-top:10px}.auto-actions button{flex:1;min-height:44px}.auto-clear{background:#fff0f4;color:#b84a66;border:1px solid #ffd3df;border-radius:16px;font-weight:700}.auto-state{font-size:13px;margin-top:10px;color:#8a6a74}.auto-help{font-size:13px;color:#795e68;line-height:1.7;margin-top:8px}.auto-help a{color:#d83e68}
 .progress-box{display:none;margin-top:16px;text-align:left}.progress-line{display:flex;justify-content:space-between;gap:10px;color:#765761;font-size:13px;font-weight:700;margin-bottom:8px}.progress-track{height:14px;border-radius:999px;background:#ffe1e9;overflow:hidden}.progress-fill{height:100%;width:0;background:#e85378;border-radius:999px;transition:width .45s ease}.progress-fill.failed{background:#cf4358}.progress-message{font-size:15px;font-weight:700;margin-top:11px;color:#3b3235}.progress-small{font-size:13px;color:#8a7b80;margin-top:5px}.retry{display:none;width:100%;margin-top:12px;min-height:46px}
 </style>
 </head>
@@ -33,6 +34,21 @@ input{flex:1;min-width:0;border:0;outline:0;background:transparent;padding:0 13p
     <button id="retry" class="pink retry">重新提交这本书</button>
   </div>
 </div>
+<button id="autoToggle" class="auto-toggle">⚙ 自动提交设置（可选）</button>
+<div id="autoPanel" class="card auto-panel" hidden>
+  <div class="auto-title">免 GitHub 确认提交</div>
+  <div class="auto-help">
+    开启后，“开始制作”会直接创建任务，不再打开 GitHub，也不用每次点 Create。<br>
+    请新建一个<b>仅限本仓库</b>的细粒度令牌：Repository access 选 <b>Only select repositories → zhuzhouu/flower-epub</b>，Repository permissions 把 <b>Issues</b> 设为 <b>Read and write</b>。<br>
+    <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">打开 GitHub 令牌页面</a>
+  </div>
+  <input id="githubToken" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="粘贴 github_pat_… 令牌（不是密码）">
+  <div class="auto-actions">
+    <button id="saveToken" class="pink">保存并验证</button>
+    <button id="clearToken" class="auto-clear" hidden>清除</button>
+  </div>
+  <div id="tokenState" class="auto-state">未开启，当前仍使用 GitHub 新标签页确认。</div>
+</div>
 <div id="books"></div>
 <button id="historyToggle" class="history-toggle" hidden></button>
 <div id="booksMore" class="history-more"></div>
@@ -50,6 +66,7 @@ const MANIFEST=new URL('releases.json',APP_ROOT).href;
 const STATUS=(token,seq)=>new URL(`status/${encodeURIComponent(token)}/${String(seq).padStart(3,'0')}.json`,APP_ROOT).href;
 const STORE='flower_epub_pending_v2';
 const HISTORY='flower_epub_history_v1';
+const TOKEN_KEY='flower_epub_github_token_v1';
 let pending=null, pollTimer=null, progressActive=false, taskStart=0;
 let books=[];
 let historyOpen=false;
@@ -62,6 +79,40 @@ function savePending(value){
 function readPending(){
   try{return JSON.parse(localStorage.getItem(STORE)||'null')}catch(e){return null}
 }
+function savedToken(){
+  return localStorage.getItem(TOKEN_KEY)||'';
+}
+function showTokenState(){
+  const enabled=!!savedToken();
+  $('tokenState').textContent=enabled?'已开启：令牌只保存在这台设备的 Safari 中，点“开始”会直接提交。':'未开启，当前仍使用 GitHub 新标签页确认。';
+  $('clearToken').hidden=!enabled;
+  $('saveToken').textContent=enabled?'更新令牌':'保存并验证';
+}
+$('autoToggle').onclick=()=>{$('autoPanel').hidden=!$('autoPanel').hidden};
+$('clearToken').onclick=()=>{
+  localStorage.removeItem(TOKEN_KEY);
+  $('githubToken').value='';
+  showTokenState();
+};
+$('saveToken').onclick=async()=>{
+  const value=$('githubToken').value.trim();
+  if(!value){
+    $('tokenState').textContent='请先粘贴令牌。';
+    return;
+  }
+  $('tokenState').textContent='正在向 GitHub 验证令牌…';
+  try{
+    const response=await fetch(`https://api.github.com/repos/${owner}/${repo}/issues?per_page=1`,{
+      headers:{Authorization:`Bearer ${value}`,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28'}
+    });
+    if(!response.ok)throw new Error(`GitHub ${response.status}`);
+    localStorage.setItem(TOKEN_KEY,value);
+    $('githubToken').value='';
+    showTokenState();
+  }catch(e){
+    $('tokenState').textContent='验证失败：请确认令牌只授权了本仓库，并且 Issues 权限为 Read and write。';
+  }
+};
 function makeToken(){
   const random=Math.random().toString(36).slice(2,9);
   return `FLOWER-${Date.now().toString(36)}-${random}`;
@@ -125,12 +176,37 @@ async function submitToGithub(){
     $('helper').textContent='链接通常以 https:// 开头，并以 /catalog/ 结尾。';
     return;
   }
-  const token=makeToken();
-  savePending({url,token,startedAt:Date.now(),nextSeq:1,lastState:null,done:false,success:false});
+  const jobToken=makeToken();
+  savePending({url,token:jobToken,startedAt:Date.now(),nextSeq:1,lastState:null,done:false,success:false});
   $('retry').style.display='none';
   $('retry').textContent='重新提交这本书';
   const title='🌸 EPUB：'+url;
-  const body=`请保留下面这一行小说目录链接，不要修改：\n\n${url}\n\n<!-- ${token} -->\n\n提交后 GitHub Actions 会自动开始制作整本 EPUB。`;
+  const body=`请保留下面这一行小说目录链接，不要修改：\n\n${url}\n\n<!-- ${jobToken} -->\n\n提交后 GitHub Actions 会自动开始制作整本 EPUB。`;
+  const credential=savedToken();
+  if(credential){
+    $('status').textContent='正在直接提交到 GitHub…';
+    $('helper').textContent='自动提交已开启，不需要打开 GitHub，也不需要点 Create。';
+    try{
+      const response=await fetch(`https://api.github.com/repos/${owner}/${repo}/issues`,{
+        method:'POST',
+        headers:{
+          Authorization:`Bearer ${credential}`,
+          Accept:'application/vnd.github+json',
+          'Content-Type':'application/json',
+          'X-GitHub-Api-Version':'2022-11-28'
+        },
+        body:JSON.stringify({title,body})
+      });
+      if(!response.ok)throw new Error(`GitHub ${response.status}`);
+      $('status').textContent='🌸 任务已直接提交';
+      $('helper').textContent='不用点 GitHub 确认；本页会自动显示云端进度。';
+      resumeTask();
+      return;
+    }catch(e){
+      $('status').textContent='自动提交失败，已切换到 GitHub 确认方式';
+      $('helper').textContent='令牌可能过期或权限不足；这次请在新标签页点 Create，之后可重新设置令牌。';
+    }
+  }
   const issueUrl=`https://github.com/${owner}/${repo}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
   const githubTab=window.open(issueUrl,'_blank');
   if(githubTab){
@@ -270,6 +346,7 @@ async function loadBooks(force=false){
   }catch(e){}
 }
 loadBooks();
+showTokenState();
 window.addEventListener('pageshow',resumeTask);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)resumeTask()});
 resumeTask();
