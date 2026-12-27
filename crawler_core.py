@@ -157,7 +157,18 @@ async def crawl_catalog(browser, book, job_id):
             await page.wait_for_timeout(600)
         rows = await page.evaluate(CATALOG_JS)
         for row in rows:
-            label, num, route = "", None, None
+            label = re.sub(r"\s+", " ", row.get("text") or "").strip()
+            num, route = None, None
+            chapter_label = re.match(
+                r"(?i)^chapter\s*(\d+)\b|^第\s*([0-9零〇一二三四五六七八九十百千万两]+)\s*[章节回卷]",
+                label,
+            )
+            if chapter_label:
+                num = cn_number(chapter_label.group(1) or chapter_label.group(2))
+            else:
+                plain_number = re.match(r"^(\d+)(?:\D|$)", label)
+                if plain_number:
+                    num = int(plain_number.group(1))
             for key, val in row["attrs"].items():
                 if key == "href":
                     continue
