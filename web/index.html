@@ -39,6 +39,7 @@ const owner=location.hostname.endsWith('.github.io')?location.hostname.split('.'
 const seg=location.pathname.split('/').filter(Boolean);
 const repo=seg.length?seg[0]:'flower-epub';
 const API=`https://api.github.com/repos/${owner}/${repo}`;
+const MANIFEST=`https://raw.githubusercontent.com/${owner}/${repo}/downloads/releases.json`;
 const STORE='flower_epub_pending_v1';
 const cache=new Map();
 let pending=null, pollTimer=null, polling=false, progressActive=false, taskStart=0;
@@ -212,7 +213,7 @@ async function pollTask(){
         paintProgress(100,'制作完成','🌸 整本 EPUB 已经做好，下方可以下载！',`总用时 ${formatSeconds((Date.now()-taskStart)/1000)}`);
         $('status').textContent='🌸 这本小说已经制作完成';
         $('helper').textContent='在下面的下载卡片里点“下载 EPUB”。';
-        await loadBooks();
+        await loadBooks(true);
       }else{
         pending.done=true;
         pending.success=false;
@@ -255,17 +256,19 @@ async function resumeTask(){
   pollTask();
 }
 
-async function loadBooks(){
+async function loadBooks(force=false){
   try{
-    const list=await githubJson(`${API}/releases?per_page=8`);
+    const url=MANIFEST+(force?`?t=${Date.now()}`:'');
+    const response=await fetch(url,{cache:force?'no-store':'default'});
+    if(!response.ok)return;
+    const list=await response.json();
     $('books').innerHTML=list.map(x=>{
-      const a=x.assets&&x.assets[0]; if(!a)return '';
-      return `<a class="book" href="${a.browser_download_url}"><b>${x.name}</b><br>下载 EPUB · ${Math.round(a.size/1024)} KB</a>`;
+      if(!x.url||!x.name)return '';
+      return `<a class="book" href="${x.url}"><b>${x.name}</b><br>下载 EPUB · ${Math.round((x.size||0)/1024)} KB</a>`;
     }).join('');
   }catch(e){}
 }
 loadBooks();
-setInterval(()=>{if(!document.hidden)loadBooks()},60000);
 window.addEventListener('pageshow',resumeTask);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)resumeTask()});
 resumeTask();
