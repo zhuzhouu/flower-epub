@@ -89,7 +89,7 @@ jobs:
           asset_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/flower-${GITHUB_RUN_ID}.epub"
           manifest="$(mktemp)"
           manifest_next="$(mktemp)"
-          curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/downloads/releases.json" -o "$manifest" || echo '[]' > "$manifest"
+          curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/refs/heads/downloads/releases.json" -o "$manifest" || echo '[]' > "$manifest"
           size="$(wc -c < "$ascii_file" | tr -d ' ')"
           jq --arg name "🌸 $name" --arg url "$asset_url" --argjson size "$size" \
             --arg tag "$tag" --arg publishedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \

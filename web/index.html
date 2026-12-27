@@ -38,8 +38,8 @@ const $=id=>document.getElementById(id);
 const owner=location.hostname.endsWith('.github.io')?location.hostname.split('.')[0]:'zhuzhouu';
 const seg=location.pathname.split('/').filter(Boolean);
 const repo=seg.length?seg[0]:'flower-epub';
-const MANIFEST=`https://raw.githubusercontent.com/${owner}/${repo}/downloads/releases.json`;
-const STATUS=token=>`https://raw.githubusercontent.com/${owner}/${repo}/downloads/status/${encodeURIComponent(token)}.json`;
+const MANIFEST=`https://raw.githubusercontent.com/${owner}/${repo}/refs/heads/downloads/releases.json`;
+const STATUS=token=>`https://raw.githubusercontent.com/${owner}/${repo}/refs/heads/downloads/status/${encodeURIComponent(token)}.json`;
 const STORE='flower_epub_pending_v1';
 let pending=null, pollTimer=null, progressActive=false, taskStart=0;
 
