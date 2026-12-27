@@ -48,7 +48,8 @@ jobs:
           file="$(find dist -maxdepth 1 -name '*.epub' -print -quit)"
           name="$(basename "$file" .epub)"
           tag="epub-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          url="$(gh release create "$tag" "$file" --title "🌸 $name" --notes "由 GitHub Actions 自动制作。" --json url -q .url)"
+          gh release create "$tag" "$file" --title "🌸 $name" --notes "由 GitHub Actions 自动制作。"
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${tag}"
           if [ -n "$ISSUE_NUMBER" ]; then
             gh issue comment "$ISSUE_NUMBER" --body "🌸 制作完成，点这里下载： $url"
           fi
