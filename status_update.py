@@ -40,7 +40,7 @@ def main():
 
     last_error = ""
     for attempt in range(3):
-        directory = run_gh([f"repos/{repo}/contents/status/{token}?ref=downloads"])
+        directory = run_gh([f"repos/{repo}/contents/web/status/{token}?ref=main"])
         sequence = 1
         if directory.returncode == 0:
             try:
@@ -54,7 +54,7 @@ def main():
             except Exception:
                 sequence = 1
         state["seq"] = sequence
-        path = f"status/{token}/{sequence:03d}.json"
+        path = f"web/status/{token}/{sequence:03d}.json"
         endpoint = f"repos/{repo}/contents/{path}"
         encoded = base64.b64encode(
             (json.dumps(state, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
@@ -62,14 +62,22 @@ def main():
         body = {
             "message": f"Update progress for {token}",
             "content": encoded,
-            "branch": "downloads",
+            "branch": "main",
         }
         result = run_gh(
             ["--method", "PUT", endpoint, "--input", "-"],
             json.dumps(body),
         )
         if result.returncode == 0:
-            return
+            deployed = subprocess.run(
+                ["gh", "workflow", "run", "deploy-pages.yml", "--ref", "main"],
+                text=True,
+                capture_output=True,
+                env=os.environ,
+            )
+            if deployed.returncode == 0:
+                return
+            raise RuntimeError(f"进度已写入，但网页部署启动失败：{deployed.stderr.strip()}")
         last_error = result.stderr.strip()
         time.sleep(1 + attempt)
     raise RuntimeError(f"无法更新任务进度：{last_error}")

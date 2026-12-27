@@ -12,6 +12,7 @@ on:
         type: string
 
 permissions:
+  actions: write
   contents: write
   issues: write
 
@@ -89,16 +90,17 @@ jobs:
           asset_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/flower-${GITHUB_RUN_ID}.epub"
           manifest="$(mktemp)"
           manifest_next="$(mktemp)"
-          curl -fsSL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/refs/heads/downloads/releases.json" -o "$manifest" || echo '[]' > "$manifest"
+          manifest_file="$(gh api "repos/${GITHUB_REPOSITORY}/contents/web/releases.json?ref=main")"
+          manifest_sha="$(printf '%s' "$manifest_file" | jq -r .sha)"
+          printf '%s' "$manifest_file" | jq -r .content | base64 -d > "$manifest"
           size="$(wc -c < "$ascii_file" | tr -d ' ')"
           jq --arg name "🌸 $name" --arg url "$asset_url" --argjson size "$size" \
             --arg tag "$tag" --arg publishedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             '([{name:$name,url:$url,size:$size,tag:$tag,publishedAt:$publishedAt}] + .)[:20]' \
             "$manifest" > "$manifest_next"
-          sha="$(gh api "repos/${GITHUB_REPOSITORY}/contents/releases.json?ref=downloads" --jq .sha)"
           content="$(base64 -w 0 "$manifest_next")"
-          gh api --method PUT "repos/${GITHUB_REPOSITORY}/contents/releases.json" \
-            -f message="Update EPUB download list" -f content="$content" -f sha="$sha" -f branch=downloads > /dev/null
+          gh api --method PUT "repos/${GITHUB_REPOSITORY}/contents/web/releases.json" \
+            -f message="Update EPUB download list" -f content="$content" -f sha="$manifest_sha" -f branch=main > /dev/null
           if [ -n "$JOB_TOKEN" ]; then
             EPUB_TITLE="🌸 $name" EPUB_URL="$asset_url" EPUB_SIZE="$size" \
               python3 status_update.py "$JOB_TOKEN" done 100 "制作完成" "整本 EPUB 已经做好，下方可以下载。"
@@ -106,6 +108,7 @@ jobs:
           if [ -n "$ISSUE_NUMBER" ]; then
             gh issue comment "$ISSUE_NUMBER" --body "🌸 制作完成，点这里下载： $url"
           fi
+          gh workflow run deploy-pages.yml --ref main
       - name: Report failure
         if: (failure() || cancelled()) && steps.progress.outputs.token != ''
         env:
