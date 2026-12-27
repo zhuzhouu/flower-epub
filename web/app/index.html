@@ -34,6 +34,9 @@ input{flex:1;min-width:0;border:0;outline:0;background:transparent;padding:0 13p
     <button id="retry" class="pink retry">重新提交这本书</button>
   </div>
 </div>
+<div id="books"></div>
+<button id="historyToggle" class="history-toggle" hidden></button>
+<div id="booksMore" class="history-more"></div>
 <button id="autoToggle" class="auto-toggle">⚙ 自动提交设置（可选）</button>
 <div id="autoPanel" class="card auto-panel" hidden>
   <div class="auto-title">免 GitHub 确认提交</div>
@@ -49,9 +52,6 @@ input{flex:1;min-width:0;border:0;outline:0;background:transparent;padding:0 13p
   </div>
   <div id="tokenState" class="auto-state">未开启，当前仍使用 GitHub 新标签页确认。</div>
 </div>
-<div id="books"></div>
-<button id="historyToggle" class="history-toggle" hidden></button>
-<div id="booksMore" class="history-more"></div>
 <div class="foot">蓝海搜书 · 多来源 · 原文真实章节 · KOReader / 图书</div>
 </main><script>
 const $=id=>document.getElementById(id);
