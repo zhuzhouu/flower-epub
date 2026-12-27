@@ -20,8 +20,20 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.event.issue.user.login == github.repository_owner
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
+      - name: Start progress
+        id: progress
+        env:
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: |
+          token="$(printf '%s\n' "$ISSUE_BODY" | grep -oE 'FLOWER-[A-Za-z0-9-]+' | head -n 1 || true)"
+          echo "token=$token" >> "$GITHUB_OUTPUT"
+          if [ -n "$token" ]; then
+            python3 status_update.py "$token" running 10 "云端电脑已启动" "GitHub 已收到任务，准备运行抓取程序…"
+          fi
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -31,21 +43,42 @@ jobs:
           sudo apt-get install -y pandoc
           python -m pip install -r requirements.txt
           python -m playwright install --with-deps chromium
+      - name: Mark crawler ready
+        if: steps.progress.outputs.token != ''
+        env:
+          JOB_TOKEN: ${{ steps.progress.outputs.token }}
+        run: python3 status_update.py "$JOB_TOKEN" running 28 "环境准备完成" "抓取环境已经装好，马上开始读取整本小说…"
       - name: Build EPUB
         env:
           BOOK_URL: ${{ inputs.url }}
           ISSUE_BODY: ${{ github.event.issue.body }}
-        run: python crawler_cli.py "$BOOK_URL" dist
+          JOB_TOKEN: ${{ steps.progress.outputs.token }}
+        run: |
+          if [ -n "$JOB_TOKEN" ]; then
+            python3 status_update.py "$JOB_TOKEN" running 40 "正在抓取整本小说" "正在逐章抓取内容，并核对原文里的真实章节顺序…"
+          fi
+          python crawler_cli.py "$BOOK_URL" dist
+          if [ -n "$JOB_TOKEN" ]; then
+            python3 status_update.py "$JOB_TOKEN" running 88 "正在整理 EPUB" "整本内容已经抓到，正在排版并生成 EPUB 文件…"
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: epub-${{ github.run_id }}
           path: dist/*.epub
           retention-days: 7
+      - name: Mark EPUB packed
+        if: steps.progress.outputs.token != ''
+        env:
+          JOB_TOKEN: ${{ steps.progress.outputs.token }}
+        run: python3 status_update.py "$JOB_TOKEN" running 92 "正在打包 EPUB" "文件已经生成，正在上传…"
       - name: Publish download
         env:
-          GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
+          JOB_TOKEN: ${{ steps.progress.outputs.token }}
         run: |
+          if [ -n "$JOB_TOKEN" ]; then
+            python3 status_update.py "$JOB_TOKEN" running 96 "正在发布下载" "马上完成，正在把 EPUB 放进网页下载区…"
+          fi
           file="$(find dist -maxdepth 1 -name '*.epub' -print -quit)"
           name="$(basename "$file" .epub)"
           ascii_file="dist/flower-${GITHUB_RUN_ID}.epub"
@@ -66,6 +99,15 @@ jobs:
           content="$(base64 -w 0 "$manifest_next")"
           gh api --method PUT "repos/${GITHUB_REPOSITORY}/contents/releases.json" \
             -f message="Update EPUB download list" -f content="$content" -f sha="$sha" -f branch=downloads > /dev/null
+          if [ -n "$JOB_TOKEN" ]; then
+            EPUB_TITLE="🌸 $name" EPUB_URL="$asset_url" EPUB_SIZE="$size" \
+              python3 status_update.py "$JOB_TOKEN" done 100 "制作完成" "整本 EPUB 已经做好，下方可以下载。"
+          fi
           if [ -n "$ISSUE_NUMBER" ]; then
             gh issue comment "$ISSUE_NUMBER" --body "🌸 制作完成，点这里下载： $url"
           fi
+      - name: Report failure
+        if: (failure() || cancelled()) && steps.progress.outputs.token != ''
+        env:
+          JOB_TOKEN: ${{ steps.progress.outputs.token }}
+        run: python3 status_update.py "$JOB_TOKEN" failed 100 "制作失败" "云端抓取没有成功，进度已经停止，可以点下面重新提交。"

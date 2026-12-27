@@ -38,11 +38,10 @@ const $=id=>document.getElementById(id);
 const owner=location.hostname.endsWith('.github.io')?location.hostname.split('.')[0]:'zhuzhouu';
 const seg=location.pathname.split('/').filter(Boolean);
 const repo=seg.length?seg[0]:'flower-epub';
-const API=`https://api.github.com/repos/${owner}/${repo}`;
 const MANIFEST=`https://raw.githubusercontent.com/${owner}/${repo}/downloads/releases.json`;
+const STATUS=token=>`https://raw.githubusercontent.com/${owner}/${repo}/downloads/status/${encodeURIComponent(token)}.json`;
 const STORE='flower_epub_pending_v1';
-const cache=new Map();
-let pending=null, pollTimer=null, polling=false, progressActive=false, taskStart=0;
+let pending=null, pollTimer=null, progressActive=false, taskStart=0;
 
 function savePending(value){
   pending=value;
@@ -100,22 +99,6 @@ async function submitToGithub(){
 $('start').onclick=submitToGithub;
 $('retry').onclick=submitToGithub;
 
-async function githubJson(url){
-  const old=cache.get(url);
-  const headers={Accept:'application/vnd.github+json'};
-  if(old&&old.etag)headers['If-None-Match']=old.etag;
-  const response=await fetch(url,{headers,cache:'no-store'});
-  if(response.status===304&&old)return old.data;
-  if(!response.ok){
-    const error=new Error(`GitHub ${response.status}`);
-    error.status=response.status;
-    throw error;
-  }
-  const data=await response.json();
-  cache.set(url,{etag:response.headers.get('etag')||'',data});
-  return data;
-}
-
 function formatSeconds(total){
   total=Math.max(0,Math.floor(total));
   if(total<60)return `${total} 秒`;
@@ -134,45 +117,13 @@ function paintProgress(percent,stage,message,small,failed=false){
 }
 function updateElapsed(){
   if(!progressActive||!taskStart)return;
-  const old=$('progressSmall').textContent.replace(/^已等待 .*$/,'');
   if($('progressFill').classList.contains('failed')||$('progressPercent').textContent==='100%')return;
   $('progressSmall').textContent=`已运行 ${formatSeconds((Date.now()-taskStart)/1000)}`;
 }
 setInterval(updateElapsed,1000);
 
-async function findIssue(token){
-  const issues=await githubJson(`${API}/issues?state=all&per_page=30&sort=created&direction=desc`);
-  return issues.find(x=>!x.pull_request&&(x.body||'').includes(token));
-}
-async function findRun(issueNumber){
-  const data=await githubJson(`${API}/actions/workflows/crawl.yml/runs?per_page=30`);
-  return (data.workflow_runs||[]).find(x=>x.display_title===`🌸 EPUB #${issueNumber}`);
-}
-function stageFromJob(job){
-  const steps=(job.steps||[]);
-  const active=steps.find(x=>x.status==='in_progress')||[...steps].reverse().find(x=>x.status==='completed');
-  const name=active?active.name:'';
-  const map={
-    'Set up job':[12,'云端开机','云端电脑正在启动…'],
-    'Run actions/checkout@v4':[18,'准备环境','正在下载抓取程序…'],
-    'Run actions/setup-python@v5':[21,'准备环境','正在配置 Python…'],
-    'Install crawler':[28,'安装抓取器','正在安装浏览器和排版工具…'],
-    'Build EPUB':[42,'抓取小说','正在抓取整本小说并核对真实章节…'],
-    'Run actions/upload-artifact@v4':[92,'打包 EPUB','整本已经抓到，正在生成 EPUB…'],
-    'Publish download':[96,'发布下载','正在把 EPUB 放到网页下载区…'],
-    'Complete job':[99,'收尾','马上就好…']
-  };
-  let result=map[name]||[35,'处理中','云端正在处理，请稍等…'];
-  if(name==='Build EPUB'&&active&&active.started_at){
-    const spent=(Date.now()-Date.parse(active.started_at))/1000;
-    result=[42+Math.min(45,spent/80*45),'抓取小说',`正在抓取整本小说并核对真实章节… 已运行 ${Math.max(0,Math.floor(spent))} 秒`];
-  }
-  return result;
-}
-
 async function pollTask(){
-  if(!pending||polling||pending.done)return;
-  polling=true;
+  if(!pending||pending.done)return;
   try{
     if(Date.now()-pending.startedAt>35*60*1000){
       paintProgress(100,'任务已超时','这次没有拿到结果','已超过 35 分钟，请重新提交。',true);
@@ -181,64 +132,37 @@ async function pollTask(){
     $('status').textContent='🌸 正在跟踪这本小说';
     $('helper').textContent='不用反复刷新，本页会自动更新进度；可以保持屏幕常亮。';
     taskStart=pending.startedAt;
-    if(!pending.issueNumber){
-      paintProgress(6,'等待确认','还没有找到 GitHub 提交记录…','如果刚才还没点绿色 Create，请返回点一次。');
-      const issue=await findIssue(pending.token);
-      if(!issue)return;
-      pending.issueNumber=issue.number;
+    const response=await fetch(`${STATUS(pending.token)}?t=${Date.now()}`,{cache:'no-store'});
+    if(!response.ok){
+      paintProgress(6,'等待确认','还没有收到云端进度…','如果刚才还没点绿色 Create，请返回点一次。');
+      return;
+    }
+    const state=await response.json();
+    if(state.done&&!state.failed){
+      pending.done=true;
+      pending.success=true;
       savePending(pending);
+      paintProgress(100,'制作完成','🌸 整本 EPUB 已经做好，下方可以下载！','已经完成');
+      $('status').textContent='🌸 这本小说已经制作完成';
+      $('helper').textContent='在下面的下载卡片里点“下载 EPUB”。';
+      await loadBooks(true);
+      return;
     }
-    let run;
-    if(pending.runId){
-      try{run=await githubJson(`${API}/actions/runs/${pending.runId}`)}catch(e){run=null}
-    }
-    if(!run){
-      paintProgress(10,'已收到任务','GitHub 已收到链接，正在安排云端电脑…',`任务编号 #${pending.issueNumber}`);
-      const found=await findRun(pending.issueNumber);
-      if(!found)return;
-      pending.runId=found.id;
+    if(state.failed){
+      pending.done=true;
+      pending.success=false;
       savePending(pending);
-      run=found;
-    }
-    taskStart=Date.parse(run.run_started_at||run.created_at||pending.startedAt);
-    if(run.status==='queued'){
-      paintProgress(12,'正在排队','云端电脑正在排队，很快就会开始…',`任务编号 #${pending.issueNumber}`);
+      paintProgress(100,'制作失败',state.message||'这次没有成功，进度已经停止。','可以点下面重新提交。',true);
+      $('status').textContent='任务没有成功';
+      $('helper').textContent='不是卡住了；云端任务已经报错结束。';
       return;
     }
-    if(run.status==='completed'){
-      if(run.conclusion==='success'){
-        pending.done=true;
-        pending.success=true;
-        savePending(pending);
-        paintProgress(100,'制作完成','🌸 整本 EPUB 已经做好，下方可以下载！',`总用时 ${formatSeconds((Date.now()-taskStart)/1000)}`);
-        $('status').textContent='🌸 这本小说已经制作完成';
-        $('helper').textContent='在下面的下载卡片里点“下载 EPUB”。';
-        await loadBooks(true);
-      }else{
-        pending.done=true;
-        pending.success=false;
-        savePending(pending);
-        paintProgress(100,'制作失败','这次没有成功，进度已经停止。',`任务编号 #${pending.issueNumber}，可以点下面重新提交。`,true);
-        $('status').textContent='任务没有成功';
-        $('helper').textContent='不是卡住了；云端任务已经报错结束。';
-      }
-      return;
-    }
-    const jobData=await githubJson(`${API}/actions/runs/${pending.runId}/jobs?per_page=5`);
-    const job=(jobData.jobs||[])[0];
-    if(!job){
-      paintProgress(14,'云端处理中','云端正在准备任务…',`任务编号 #${pending.issueNumber}`);
-      return;
-    }
-    const [percent,stage,message]=stageFromJob(job);
-    paintProgress(percent,stage,message,`任务编号 #${pending.issueNumber}`);
+    paintProgress(state.percent||10,state.stage||'云端处理中',state.message||'云端正在处理，请稍等…','');
   }catch(e){
     if(progressActive){
       const oldPercent=parseInt($('progressPercent').textContent,10)||8;
-      paintProgress(oldPercent,'继续等待中','暂时连不上 GitHub，正在自动重试…','进度不会丢失，请稍等。');
+      paintProgress(oldPercent,'继续等待中','暂时还没有收到进度，正在自动重试…','进度不会丢失，请稍等。');
     }
-  }finally{
-    polling=false;
   }
 }
 async function resumeTask(){
