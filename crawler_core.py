@@ -197,6 +197,7 @@ async def crawl_catalog(browser, book, job_id):
 
 
 def valid_title(ref, title, headings):
+    number = ref.get("number", ref.get("num"))
     if re.match(r"^\d+_", title) or title.startswith("小说章节在线阅读"):
         return True
     label = (ref.get("label") or "").strip()
@@ -204,7 +205,7 @@ def valid_title(ref, title, headings):
         return True
     if label and any(label in h or h in label for h in headings):
         return True
-    return any(h == str(ref["number"]) for h in headings)
+    return number is not None and any(h == str(number) for h in headings)
 
 
 def extract_paragraphs(data):
