@@ -23,8 +23,6 @@ def main():
     if not re.fullmatch(r"FLOWER-[A-Za-z0-9-]+", token):
         raise ValueError("任务编号格式不正确")
     repo = os.environ["GITHUB_REPOSITORY"]
-    path = f"status/{token}.json"
-    endpoint = f"repos/{repo}/contents/{path}"
 
     state = {
         "token": token,
@@ -40,21 +38,32 @@ def main():
         if os.environ.get(env_name):
             state[key] = int(os.environ[env_name]) if key == "size" else os.environ[env_name]
 
-    sha_result = run_gh([f"{endpoint}?ref=downloads", "--jq", ".sha"])
-    sha = sha_result.stdout.strip() if sha_result.returncode == 0 else ""
-    encoded = base64.b64encode(
-        (json.dumps(state, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
-    ).decode("ascii")
-
     last_error = ""
     for attempt in range(3):
+        directory = run_gh([f"repos/{repo}/contents/status/{token}?ref=downloads"])
+        sequence = 1
+        if directory.returncode == 0:
+            try:
+                files = json.loads(directory.stdout)
+                numbers = [
+                    int(item["name"][:3])
+                    for item in files
+                    if re.fullmatch(r"\d{3}\.json", item.get("name", ""))
+                ]
+                sequence = max(numbers, default=0) + 1
+            except Exception:
+                sequence = 1
+        state["seq"] = sequence
+        path = f"status/{token}/{sequence:03d}.json"
+        endpoint = f"repos/{repo}/contents/{path}"
+        encoded = base64.b64encode(
+            (json.dumps(state, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+        ).decode("ascii")
         body = {
             "message": f"Update progress for {token}",
             "content": encoded,
             "branch": "downloads",
         }
-        if sha:
-            body["sha"] = sha
         result = run_gh(
             ["--method", "PUT", endpoint, "--input", "-"],
             json.dumps(body),
@@ -63,8 +72,6 @@ def main():
             return
         last_error = result.stderr.strip()
         time.sleep(1 + attempt)
-        sha_result = run_gh([f"{endpoint}?ref=downloads", "--jq", ".sha"])
-        sha = sha_result.stdout.strip() if sha_result.returncode == 0 else ""
     raise RuntimeError(f"无法更新任务进度：{last_error}")
 
 
