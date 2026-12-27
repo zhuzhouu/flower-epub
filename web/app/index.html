@@ -41,7 +41,7 @@ const repo=seg.length?seg[0]:'flower-epub';
 const APP_ROOT=new URL('../',location.href).href;
 const MANIFEST=new URL('releases.json',APP_ROOT).href;
 const STATUS=(token,seq)=>new URL(`status/${encodeURIComponent(token)}/${String(seq).padStart(3,'0')}.json`,APP_ROOT).href;
-const STORE='flower_epub_pending_v1';
+const STORE='flower_epub_pending_v2';
 const HISTORY='flower_epub_history_v1';
 let pending=null, pollTimer=null, progressActive=false, taskStart=0;
 let books=[];
