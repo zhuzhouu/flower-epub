@@ -84,25 +84,31 @@ jobs:
           name="$(basename "$file" .epub)"
           ascii_file="dist/flower-${GITHUB_RUN_ID}.epub"
           cp "$file" "$ascii_file"
+          page_path="web/books/flower-${GITHUB_RUN_ID}.epub"
+          python3 publish_book.py "$file" "$page_path"
           tag="epub-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           gh release create "$tag" "$ascii_file" --title "🌸 $name" --notes "由 GitHub Actions 自动制作。"
           url="https://github.com/${GITHUB_REPOSITORY}/releases/tag/${tag}"
           asset_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/flower-${GITHUB_RUN_ID}.epub"
+          repo_name="${GITHUB_REPOSITORY#*/}"
+          page_url="https://${GITHUB_REPOSITORY_OWNER}.github.io/${repo_name}/books/flower-${GITHUB_RUN_ID}.epub"
+          filename="${name}.epub"
           manifest="$(mktemp)"
           manifest_next="$(mktemp)"
           manifest_file="$(gh api "repos/${GITHUB_REPOSITORY}/contents/web/releases.json?ref=main")"
           manifest_sha="$(printf '%s' "$manifest_file" | jq -r .sha)"
           printf '%s' "$manifest_file" | jq -r .content | base64 -d > "$manifest"
           size="$(wc -c < "$ascii_file" | tr -d ' ')"
-          jq --arg name "🌸 $name" --arg url "$asset_url" --argjson size "$size" \
+          jq --arg name "🌸 $name" --arg url "$page_url" --arg filename "$filename" \
+            --arg releaseUrl "$asset_url" --argjson size "$size" \
             --arg tag "$tag" --arg publishedAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            '([{name:$name,url:$url,size:$size,tag:$tag,publishedAt:$publishedAt}] + .)[:20]' \
+            '([{name:$name,url:$url,filename:$filename,releaseUrl:$releaseUrl,size:$size,tag:$tag,publishedAt:$publishedAt}] + .)[:20]' \
             "$manifest" > "$manifest_next"
           content="$(base64 -w 0 "$manifest_next")"
           gh api --method PUT "repos/${GITHUB_REPOSITORY}/contents/web/releases.json" \
             -f message="Update EPUB download list" -f content="$content" -f sha="$manifest_sha" -f branch=main > /dev/null
           if [ -n "$JOB_TOKEN" ]; then
-            EPUB_TITLE="🌸 $name" EPUB_URL="$asset_url" EPUB_SIZE="$size" \
+            EPUB_TITLE="🌸 $name" EPUB_URL="$page_url" EPUB_FILENAME="$filename" EPUB_SIZE="$size" \
               python3 status_update.py "$JOB_TOKEN" done 100 "制作完成" "整本 EPUB 已经做好，下方可以下载。"
           fi
           if [ -n "$ISSUE_NUMBER" ]; then

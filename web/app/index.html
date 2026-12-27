@@ -13,6 +13,7 @@ input{flex:1;min-width:0;border:0;outline:0;background:transparent;padding:0 13p
 #start{width:100%;height:60px;border-radius:23px;margin-top:18px;font-size:18px}.card{margin-top:22px;background:#fff;border:1px solid #ffe0e8;border-radius:20px;padding:18px 16px;box-shadow:0 3px 12px #d9aab522}
 .tip{font-size:14px;color:#795e68;margin-top:12px;line-height:1.65}.foot{color:#968b86;font-size:12px;margin-top:30px}
 .book{display:block;text-decoration:none;color:#263039;background:#fff;border:1px solid #ffe0e8;border-radius:18px;padding:15px;margin-top:12px;text-align:left;box-shadow:0 3px 10px #d9aab51c}.book b{color:#d83e68}
+.history-more{display:none}.history-more.open{display:block}.history-toggle{border:0;background:transparent;color:#d83e68;font:700 13px -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;padding:10px 14px;margin-top:8px;cursor:pointer}
 .progress-box{display:none;margin-top:16px;text-align:left}.progress-line{display:flex;justify-content:space-between;gap:10px;color:#765761;font-size:13px;font-weight:700;margin-bottom:8px}.progress-track{height:14px;border-radius:999px;background:#ffe1e9;overflow:hidden}.progress-fill{height:100%;width:0;background:#e85378;border-radius:999px;transition:width .45s ease}.progress-fill.failed{background:#cf4358}.progress-message{font-size:15px;font-weight:700;margin-top:11px;color:#3b3235}.progress-small{font-size:13px;color:#8a7b80;margin-top:5px}.retry{display:none;width:100%;margin-top:12px;min-height:46px}
 </style>
 </head>
@@ -32,7 +33,10 @@ input{flex:1;min-width:0;border:0;outline:0;background:transparent;padding:0 13p
     <button id="retry" class="pink retry">重新提交这本书</button>
   </div>
 </div>
-<div id="books"></div><div class="foot">蓝海搜书 · 多来源 · 原文真实章节 · KOReader / 图书</div>
+<div id="books"></div>
+<button id="historyToggle" class="history-toggle" hidden></button>
+<div id="booksMore" class="history-more"></div>
+<div class="foot">蓝海搜书 · 多来源 · 原文真实章节 · KOReader / 图书</div>
 </main><script>
 const $=id=>document.getElementById(id);
 if(location.protocol==='file:'){
@@ -48,6 +52,7 @@ const STORE='flower_epub_pending_v2';
 const HISTORY='flower_epub_history_v1';
 let pending=null, pollTimer=null, progressActive=false, taskStart=0;
 let books=[];
+let historyOpen=false;
 
 function savePending(value){
   pending=value;
@@ -69,16 +74,24 @@ function readHistory(){
 }
 function rememberBook(state){
   if(!state||!state.url||!state.title)return;
-  const item={name:state.title,url:state.url,size:Number(state.size)||0};
-  const next=[item,...readHistory().filter(x=>x.url!==item.url)].slice(0,20);
+  const item={name:state.title,url:state.url,filename:state.filename||'',size:Number(state.size)||0};
+  const next=[item,...readHistory().filter(x=>x.name!==item.name&&x.url!==item.url)].slice(0,20);
   localStorage.setItem(HISTORY,JSON.stringify(next));
 }
 function renderBooks(){
-  $('books').innerHTML=books.map(x=>{
+  const card=x=>{
     if(!x.url||!x.name)return '';
-    return `<a class="book" href="${esc(x.url)}"><b>${esc(x.name)}</b><br>下载 EPUB · ${Math.round((x.size||0)/1024)} KB</a>`;
-  }).join('');
+    const download=x.filename?` download="${esc(x.filename)}"`:'';
+    return `<a class="book" href="${esc(x.url)}"${download}><b>${esc(x.name)}</b><br>下载 EPUB · ${Math.round((x.size||0)/1024)} KB</a>`;
+  };
+  const rest=books.slice(3);
+  $('books').innerHTML=books.slice(0,3).map(card).join('');
+  $('booksMore').innerHTML=rest.map(card).join('');
+  $('booksMore').classList.toggle('open',historyOpen);
+  $('historyToggle').hidden=!rest.length;
+  $('historyToggle').textContent=`${historyOpen?'▾ 收起':'▸ 展开其余'} ${rest.length} 本`;
 }
+$('historyToggle').onclick=()=>{historyOpen=!historyOpen;renderBooks()};
 function idleStatus(){
   $('status').textContent='🌸 粘贴链接后点开始，会进入 GitHub 提交任务';
   $('helper').textContent='制作由 GitHub Actions 在云端完成。提交后回到这里，就能看到实时进度。';
@@ -198,7 +211,7 @@ async function pollTask(){
       pending.finalState=state;
       savePending(pending);
       rememberBook(state);
-      books=[{name:state.title,url:state.url,size:state.size},...books.filter(x=>x.url!==state.url)];
+      books=[{name:state.title,url:state.url,filename:state.filename||'',size:state.size},...books.filter(x=>x.name!==state.title&&x.url!==state.url)];
       renderBooks();
       paintProgress(100,'制作完成','🌸 整本 EPUB 已经做好，下方可以下载！','已经完成');
       $('status').textContent='🌸 这本小说已经制作完成';
@@ -246,9 +259,13 @@ async function loadBooks(force=false){
     const response=await fetch(url,{cache:force?'no-store':'default'});
     if(!response.ok)return;
     const manifest=await response.json();
-    const merged=[...readHistory(),...manifest];
+    const merged=[...manifest,...readHistory()];
     const seen=new Set();
-    books=merged.filter(x=>x&&x.url&&!seen.has(x.url)&&seen.add(x.url));
+    books=merged.filter(x=>{
+      if(!x||!x.url||!x.name)return false;
+      const key=String(x.name).trim();
+      return !seen.has(key)&&seen.add(key);
+    });
     renderBooks();
   }catch(e){}
 }

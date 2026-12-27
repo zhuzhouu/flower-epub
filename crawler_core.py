@@ -319,13 +319,46 @@ def build_epub(title, chapters):
         html_parts.append(f"<h1>{heading}</h1>")
         for p in c["paragraphs"]:
             html_parts.append(f"<p>{html.escape(p)}</p>")
-    css = "html,body{margin:0;padding:0;background:transparent;color:inherit}body{font-family:serif;line-height:1.85;padding:1em}h1,h2{font-family:sans-serif;text-align:center;color:inherit}p{text-indent:2em;margin:0 0 1em;color:inherit}"
+    css = """
+html, body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+}
+body {
+  font-family: serif;
+  line-height: 1.85;
+  padding: 0.25em 0.35em;
+}
+h1, h2 {
+  font-family: sans-serif;
+  text-align: center;
+  color: inherit;
+  page-break-before: auto !important;
+  break-before: auto !important;
+  page-break-after: avoid;
+  margin: 0.15em 0 1.1em !important;
+  line-height: 1.45 !important;
+  font-size: 1.55em !important;
+}
+p {
+  text-indent: 2em;
+  margin: 0 0 0.85em;
+  color: inherit;
+  widows: 2;
+  orphans: 2;
+}
+"""
     doc = f"<!doctype html><html><head><meta charset='utf-8'><style>{css}</style></head><body>" + "\n".join(html_parts) + "</body></html>"
     with tempfile.TemporaryDirectory() as td:
         src = Path(td) / "book.html"
+        css_path = Path(td) / "novel.css"
         src.write_text(doc, encoding="utf-8")
+        css_path.write_text(css, encoding="utf-8")
         subprocess.run([shutil.which("pandoc") or "pandoc", str(src), "--from=html", "--to=epub3",
                         "--metadata", f"title={title}", "--metadata", "lang=zh-CN",
+                        "--css", str(css_path),
                         "--toc", "--split-level=1", "-o", str(out)], check=True)
     return out
 

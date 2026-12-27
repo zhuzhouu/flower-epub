@@ -34,7 +34,12 @@ def main():
         "message": message,
         "updatedAt": int(time.time() * 1000),
     }
-    for env_name, key in (("EPUB_TITLE", "title"), ("EPUB_URL", "url"), ("EPUB_SIZE", "size")):
+    for env_name, key in (
+        ("EPUB_TITLE", "title"),
+        ("EPUB_URL", "url"),
+        ("EPUB_FILENAME", "filename"),
+        ("EPUB_SIZE", "size"),
+    ):
         if os.environ.get(env_name):
             state[key] = int(os.environ[env_name]) if key == "size" else os.environ[env_name]
 
