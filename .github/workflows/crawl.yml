@@ -1,0 +1,54 @@
+name: 制作整本 EPUB
+
+on:
+  issues:
+    types: [opened]
+  workflow_dispatch:
+    inputs:
+      url:
+        description: "小说目录页链接"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  issues: write
+
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch' || github.event.issue.user.login == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install crawler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pandoc
+          python -m pip install -r requirements.txt
+          python -m playwright install --with-deps chromium
+      - name: Build EPUB
+        env:
+          BOOK_URL: ${{ inputs.url }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        run: python crawler_cli.py "$BOOK_URL" dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: epub-${{ github.run_id }}
+          path: dist/*.epub
+          retention-days: 7
+      - name: Publish download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          file="$(find dist -maxdepth 1 -name '*.epub' -print -quit)"
+          name="$(basename "$file" .epub)"
+          tag="epub-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          url="$(gh release create "$tag" "$file" --title "🌸 $name" --notes "由 GitHub Actions 自动制作。" --json url -q .url)"
+          if [ -n "$ISSUE_NUMBER" ]; then
+            gh issue comment "$ISSUE_NUMBER" --body "🌸 制作完成，点这里下载： $url"
+          fi
