@@ -330,37 +330,48 @@ async def crawl(book, job_id):
             sem = asyncio.Semaphore(6)
             parts = []
             completed = 0
-            failed = []
+            failed = {}
+            errors = {}
             lock = asyncio.Lock()
+
+            async def load_entry(entry):
+                path = cdir / f"{entry['number']:04d}.json"
+                data = None
+                if path.exists():
+                    try:
+                        old = json.loads(path.read_text("utf-8"))
+                        if old.get("url") in {x["url"] for x in entry["candidates"]}:
+                            data = old
+                    except Exception:
+                        pass
+                if data is not None:
+                    return data
+
+                ctx = await new_mobile_context(browser)
+                page = await ctx.new_page()
+                reasons = []
+                try:
+                    for ref in entry["candidates"]:
+                        try:
+                            paras = await fetch_chapter(page, ref)
+                            data = {"number": entry["number"], "url": ref["url"], "paragraphs": paras}
+                            path.write_text(json.dumps(data, ensure_ascii=False), "utf-8")
+                            break
+                        except Exception as exc:
+                            reasons.append(str(exc))
+                finally:
+                    await ctx.close()
+                if data is None:
+                    errors[entry["number"]] = " / ".join(reasons[-3:]) or "没有可用章节链接"
+                return data
+
             async def one(entry):
                 nonlocal completed
                 async with sem:
-                    path = cdir / f"{entry['number']:04d}.json"
-                    data = None
-                    if path.exists():
-                        try:
-                            old = json.loads(path.read_text("utf-8"))
-                            if old.get("url") in {x["url"] for x in entry["candidates"]}:
-                                data = old
-                        except Exception:
-                            pass
-                    if data is None:
-                        ctx = await new_mobile_context(browser)
-                        page = await ctx.new_page()
-                        try:
-                            for ref in entry["candidates"]:
-                                try:
-                                    paras = await fetch_chapter(page, ref)
-                                    data = {"number": entry["number"], "url": ref["url"], "paragraphs": paras}
-                                    path.write_text(json.dumps(data, ensure_ascii=False), "utf-8")
-                                    break
-                                except Exception:
-                                    continue
-                        finally:
-                            await ctx.close()
+                    data = await load_entry(entry)
                     if data is None:
                         async with lock:
-                            failed.append(entry["number"])
+                            failed[entry["number"]] = entry
                         return
                     async with lock:
                         parts.append(data)
@@ -369,8 +380,37 @@ async def crawl(book, job_id):
                         update(job_id, done=done_now, failed=len(failed),
                                message=f"已完成 {done_now}/{len(catalog)} 章")
             await asyncio.gather(*(one(x) for x in catalog))
+
+            # Some sources briefly reject several simultaneous requests. Retry only
+            # those chapters one at a time with a fresh mobile context.
+            for retry_round in range(1, 3):
+                if not failed:
+                    break
+                pending = list(failed.values())
+                update(job_id, message=f"有 {len(pending)} 章未完成，正在进行第 {retry_round} 轮慢速补抓…")
+                for entry in pending:
+                    await asyncio.sleep(1.5)
+                    data = await load_entry(entry)
+                    if data is None:
+                        continue
+                    async with lock:
+                        failed.pop(entry["number"], None)
+                        errors.pop(entry["number"], None)
+                        parts.append(data)
+                        completed += 1
+                        done_now = completed
+                        update(job_id, done=done_now, failed=len(failed),
+                               message=f"补抓成功，已完成 {done_now}/{len(catalog)} 章")
+
             if failed or len(parts) != len(catalog):
-                raise RuntimeError(f"仍有 {len(catalog)-len(parts)} 章没有成功，请重新点击开始补抓")
+                detail = "；".join(
+                    f"第 {number} 章：{errors.get(number, '未知原因')}"
+                    for number in sorted(failed)
+                )
+                print(f"抓取失败明细：{detail}", flush=True)
+                raise RuntimeError(
+                    f"仍有 {len(catalog)-len(parts)} 章没有成功（{detail}），请重新点击开始补抓"
+                )
             parts.sort(key=lambda x: x["number"])
             chapters = reflow(parts)
             update(job_id, message=f"正在按原文真实章节排版（{len(parts)}页 → {sum(1 for x in chapters if x['number']>0)}章）…")
