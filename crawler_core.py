@@ -44,7 +44,11 @@ CHAPTER_JS = """() => {
     '.novel-content','.article-content','#BookText','#txtContent','article'];
   let box=null,used='';
   for(const s of sels){const e=document.querySelector(s);
-    if(e&&(e.innerText||'').trim().length>200){box=e;used=s;break;}}
+    if(e){
+      const length=(e.innerText||'').trim().length;
+      if(!box||length>((box.innerText||'').trim().length)){box=e;used=s;}
+      if(length>200)break;
+    }}
   const target=box||document.body;
   const paragraphs=target?Array.from(target.querySelectorAll('p'))
     .map(p=>(p.innerText||'').trim()).filter(Boolean):[];
@@ -53,7 +57,7 @@ CHAPTER_JS = """() => {
     fallback:target?(target.innerText||''):'',
     headings:Array.from(document.querySelectorAll('h1,h2'))
       .map(h=>(h.innerText||'').trim()).filter(Boolean),
-    busy:/正在解锁|请稍等\\s*\\d+\\s*秒|\\bUnlock\\b/i.test(body)};
+    busy:/正在解锁|请稍等\\s*\\d+\\s*秒|\\bUnlock\\b|正在加载|加载中|未加载完|Loading/i.test(body)};
 }"""
 
 jobs = {}
@@ -220,7 +224,10 @@ def valid_title(ref, title, headings):
 
 
 def extract_paragraphs(data):
-    ignored = ("本章尚未读完", "请点击下一页", "正在解锁", "请稍等")
+    ignored = (
+        "本章尚未读完", "请点击下一页", "正在解锁", "请稍等", "Loading",
+        "未加载完", "尝试更换", "退出阅读模式", "关闭广告屏蔽", "移动流量", "多多收藏",
+    )
     def clean(items):
         out = []
         for x in items:
@@ -245,11 +252,14 @@ async def fetch_chapter(page, ref):
         fallback = len((data.get("fallback") or "").strip())
         substantial = raw >= 900 or fallback >= 900
         settled = attempt >= 8 and max(raw, fallback) >= 150
-        if not data.get("busy") and (substantial or settled):
-            if not valid_title(ref, data.get("title", ""), data.get("headings", [])) and not data.get("selector"):
+        has_container = bool(data.get("selector"))
+        short_ready = has_container and attempt >= 4
+        if not data.get("busy") and (substantial or settled or short_ready):
+            if not valid_title(ref, data.get("title", ""), data.get("headings", [])) and not has_container:
                 raise RuntimeError("候选页标题不正确")
             paras = extract_paragraphs(data)
-            if sum(map(len, paras)) >= 150:
+            text_length = sum(map(len, paras))
+            if text_length >= 150 or (has_container and text_length >= 2):
                 return paras
     raise RuntimeError("正文没有加载完整")
 
