@@ -13,6 +13,7 @@ input{flex:1;min-width:0;border:0;outline:0;background:transparent;padding:0 13p
 #start{width:100%;height:60px;border-radius:23px;margin-top:18px;font-size:18px}.card{margin-top:22px;background:#fff;border:1px solid #ffe0e8;border-radius:20px;padding:18px 16px;box-shadow:0 3px 12px #d9aab522}
 .tip{font-size:14px;color:#795e68;margin-top:12px;line-height:1.65}.foot{color:#968b86;font-size:12px;margin-top:30px}
 .book{display:block;text-decoration:none;color:#263039;background:#fff;border:1px solid #ffe0e8;border-radius:18px;padding:15px;margin-top:12px;text-align:left;box-shadow:0 3px 10px #d9aab51c}.book b{color:#d83e68}
+.progress-box{display:none;margin-top:16px;text-align:left}.progress-line{display:flex;justify-content:space-between;gap:10px;color:#765761;font-size:13px;font-weight:700;margin-bottom:8px}.progress-track{height:14px;border-radius:999px;background:#ffe1e9;overflow:hidden}.progress-fill{height:100%;width:0;background:#e85378;border-radius:999px;transition:width .45s ease}.progress-fill.failed{background:#cf4358}.progress-message{font-size:15px;font-weight:700;margin-top:11px;color:#3b3235}.progress-small{font-size:13px;color:#8a7b80;margin-top:5px}.retry{display:none;width:100%;margin-top:12px;min-height:46px}
 </style>
 </head>
 <body><main>
@@ -20,30 +21,252 @@ input{flex:1;min-width:0;border:0;outline:0;background:transparent;padding:0 13p
 <div class="sub">把整本小说，轻轻收进你的口袋阅读器</div>
 <div class="search"><input id="url" placeholder="把小说目录链接贴在这里…"><button id="paste" class="pink">粘贴</button></div>
 <button id="start" class="pink">开始制作整本 EPUB ✨</button>
-<div class="card"><div id="status">🌸 粘贴链接后点开始，会进入 GitHub 提交任务</div><div class="tip">制作由 GitHub Actions 在云端完成。这个网页可以关闭，做好后会出现在下方。</div></div>
+<div class="card">
+  <div id="status">🌸 粘贴链接后点开始，会进入 GitHub 提交任务</div>
+  <div id="helper" class="tip">制作由 GitHub Actions 在云端完成。提交后回到这里，就能看到实时进度。</div>
+  <div id="progressBox" class="progress-box">
+    <div class="progress-line"><span id="progressStage">正在连接云端…</span><span id="progressPercent">0%</span></div>
+    <div class="progress-track"><div id="progressFill" class="progress-fill"></div></div>
+    <div id="progressMessage" class="progress-message">正在查找刚才提交的任务…</div>
+    <div id="progressSmall" class="progress-small">已等待 0 秒</div>
+    <button id="retry" class="pink retry">重新提交这本书</button>
+  </div>
+</div>
 <div id="books"></div><div class="foot">蓝海搜书 · 多来源 · 原文真实章节 · KOReader / 图书</div>
 </main><script>
 const $=id=>document.getElementById(id);
 const owner=location.hostname.endsWith('.github.io')?location.hostname.split('.')[0]:'zhuzhouu';
 const seg=location.pathname.split('/').filter(Boolean);
 const repo=seg.length?seg[0]:'flower-epub';
-$('paste').onclick=async()=>{try{$('url').value=(await navigator.clipboard.readText()).trim()}catch(e){$('url').focus()}};
-$('start').onclick=()=>{
-  const url=$('url').value.trim(); if(!url)return;
-  const title='🌸 EPUB：'+url;
-  const body='请保留下面这一行小说目录链接，不要修改：\n\n'+url+'\n\n提交后 GitHub Actions 会自动开始制作整本 EPUB。';
-  $('status').textContent='已打开 GitHub 提交页，请点绿色“Submit new issue”';
-  location.href=`https://github.com/${owner}/${repo}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
-};
-async function load(){
+const API=`https://api.github.com/repos/${owner}/${repo}`;
+const STORE='flower_epub_pending_v1';
+const cache=new Map();
+let pending=null, pollTimer=null, polling=false, progressActive=false, taskStart=0;
+
+function savePending(value){
+  pending=value;
+  if(value)localStorage.setItem(STORE,JSON.stringify(value));
+  else localStorage.removeItem(STORE);
+}
+function readPending(){
+  try{return JSON.parse(localStorage.getItem(STORE)||'null')}catch(e){return null}
+}
+function makeToken(){
+  const random=Math.random().toString(36).slice(2,9);
+  return `FLOWER-${Date.now().toString(36)}-${random}`;
+}
+function idleStatus(){
+  $('status').textContent='🌸 粘贴链接后点开始，会进入 GitHub 提交任务';
+  $('helper').textContent='制作由 GitHub Actions 在云端完成。提交后回到这里，就能看到实时进度。';
+  $('progressBox').style.display='none';
+  $('retry').style.display='none';
+}
+
+$('paste').onclick=async()=>{
+  const input=$('url');
+  input.focus();
+  input.setSelectionRange(input.value.length,input.value.length);
   try{
-    const r=await fetch(`https://api.github.com/repos/${owner}/${repo}/releases?per_page=8`,{cache:'no-store'});
-    if(!r.ok)return; const list=await r.json();
+    const text=(await navigator.clipboard.readText()).trim();
+    if(!text)throw new Error('empty clipboard');
+    input.value=text;
+    input.blur();
+    if(!pending||pending.done){
+      $('status').textContent='🌸 链接已经粘贴，可以开始制作';
+      $('helper').textContent='点下面的“开始制作整本 EPUB ✨”。';
+    }
+  }catch(e){
+    $('status').textContent='请再点一次屏幕上白色小气泡里的“粘贴”';
+    $('helper').textContent='这是 iPhone Safari 的剪贴板保护，网站不能代替你越过这一次确认。';
+  }
+};
+
+async function submitToGithub(){
+  const url=$('url').value.trim();
+  if(!url){
+    $('status').textContent='请先粘贴小说目录链接';
+    $('helper').textContent='链接通常以 https:// 开头，并以 /catalog/ 结尾。';
+    return;
+  }
+  const token=makeToken();
+  savePending({url,token,startedAt:Date.now(),issueNumber:null,runId:null,done:false,success:false});
+  const title='🌸 EPUB：'+url;
+  const body=`请保留下面这一行小说目录链接，不要修改：\n\n${url}\n\n<!-- ${token} -->\n\n提交后 GitHub Actions 会自动开始制作整本 EPUB。`;
+  $('status').textContent='已打开 GitHub 提交页，请只点一次绿色 Create';
+  $('helper').textContent='提交完成后，按左上角返回本网页，进度条会自动出现。';
+  location.href=`https://github.com/${owner}/${repo}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
+}
+$('start').onclick=submitToGithub;
+$('retry').onclick=submitToGithub;
+
+async function githubJson(url){
+  const old=cache.get(url);
+  const headers={Accept:'application/vnd.github+json'};
+  if(old&&old.etag)headers['If-None-Match']=old.etag;
+  const response=await fetch(url,{headers,cache:'no-store'});
+  if(response.status===304&&old)return old.data;
+  if(!response.ok){
+    const error=new Error(`GitHub ${response.status}`);
+    error.status=response.status;
+    throw error;
+  }
+  const data=await response.json();
+  cache.set(url,{etag:response.headers.get('etag')||'',data});
+  return data;
+}
+
+function formatSeconds(total){
+  total=Math.max(0,Math.floor(total));
+  if(total<60)return `${total} 秒`;
+  return `${Math.floor(total/60)} 分 ${total%60} 秒`;
+}
+function paintProgress(percent,stage,message,small,failed=false){
+  progressActive=true;
+  $('progressBox').style.display='block';
+  $('progressStage').textContent=stage;
+  $('progressPercent').textContent=`${Math.max(0,Math.min(100,Math.round(percent)))}%`;
+  $('progressFill').style.width=`${Math.max(0,Math.min(100,percent))}%`;
+  $('progressFill').classList.toggle('failed',failed);
+  $('progressMessage').textContent=message;
+  $('progressSmall').textContent=small;
+  $('retry').style.display=failed?'block':'none';
+}
+function updateElapsed(){
+  if(!progressActive||!taskStart)return;
+  const old=$('progressSmall').textContent.replace(/^已等待 .*$/,'');
+  if($('progressFill').classList.contains('failed')||$('progressPercent').textContent==='100%')return;
+  $('progressSmall').textContent=`已运行 ${formatSeconds((Date.now()-taskStart)/1000)}`;
+}
+setInterval(updateElapsed,1000);
+
+async function findIssue(token){
+  const issues=await githubJson(`${API}/issues?state=all&per_page=30&sort=created&direction=desc`);
+  return issues.find(x=>!x.pull_request&&(x.body||'').includes(token));
+}
+async function findRun(issueNumber){
+  const data=await githubJson(`${API}/actions/workflows/crawl.yml/runs?per_page=30`);
+  return (data.workflow_runs||[]).find(x=>x.display_title===`🌸 EPUB #${issueNumber}`);
+}
+function stageFromJob(job){
+  const steps=(job.steps||[]);
+  const active=steps.find(x=>x.status==='in_progress')||[...steps].reverse().find(x=>x.status==='completed');
+  const name=active?active.name:'';
+  const map={
+    'Set up job':[12,'云端开机','云端电脑正在启动…'],
+    'Run actions/checkout@v4':[18,'准备环境','正在下载抓取程序…'],
+    'Run actions/setup-python@v5':[21,'准备环境','正在配置 Python…'],
+    'Install crawler':[28,'安装抓取器','正在安装浏览器和排版工具…'],
+    'Build EPUB':[42,'抓取小说','正在抓取整本小说并核对真实章节…'],
+    'Run actions/upload-artifact@v4':[92,'打包 EPUB','整本已经抓到，正在生成 EPUB…'],
+    'Publish download':[96,'发布下载','正在把 EPUB 放到网页下载区…'],
+    'Complete job':[99,'收尾','马上就好…']
+  };
+  let result=map[name]||[35,'处理中','云端正在处理，请稍等…'];
+  if(name==='Build EPUB'&&active&&active.started_at){
+    const spent=(Date.now()-Date.parse(active.started_at))/1000;
+    result=[42+Math.min(45,spent/80*45),'抓取小说',`正在抓取整本小说并核对真实章节… 已运行 ${Math.max(0,Math.floor(spent))} 秒`];
+  }
+  return result;
+}
+
+async function pollTask(){
+  if(!pending||polling||pending.done)return;
+  polling=true;
+  try{
+    if(Date.now()-pending.startedAt>35*60*1000){
+      paintProgress(100,'任务已超时','这次没有拿到结果','已超过 35 分钟，请重新提交。',true);
+      return;
+    }
+    $('status').textContent='🌸 正在跟踪这本小说';
+    $('helper').textContent='不用反复刷新，本页会自动更新进度；可以保持屏幕常亮。';
+    taskStart=pending.startedAt;
+    if(!pending.issueNumber){
+      paintProgress(6,'等待确认','还没有找到 GitHub 提交记录…','如果刚才还没点绿色 Create，请返回点一次。');
+      const issue=await findIssue(pending.token);
+      if(!issue)return;
+      pending.issueNumber=issue.number;
+      savePending(pending);
+    }
+    let run;
+    if(pending.runId){
+      try{run=await githubJson(`${API}/actions/runs/${pending.runId}`)}catch(e){run=null}
+    }
+    if(!run){
+      paintProgress(10,'已收到任务','GitHub 已收到链接，正在安排云端电脑…',`任务编号 #${pending.issueNumber}`);
+      const found=await findRun(pending.issueNumber);
+      if(!found)return;
+      pending.runId=found.id;
+      savePending(pending);
+      run=found;
+    }
+    taskStart=Date.parse(run.run_started_at||run.created_at||pending.startedAt);
+    if(run.status==='queued'){
+      paintProgress(12,'正在排队','云端电脑正在排队，很快就会开始…',`任务编号 #${pending.issueNumber}`);
+      return;
+    }
+    if(run.status==='completed'){
+      if(run.conclusion==='success'){
+        pending.done=true;
+        pending.success=true;
+        savePending(pending);
+        paintProgress(100,'制作完成','🌸 整本 EPUB 已经做好，下方可以下载！',`总用时 ${formatSeconds((Date.now()-taskStart)/1000)}`);
+        $('status').textContent='🌸 这本小说已经制作完成';
+        $('helper').textContent='在下面的下载卡片里点“下载 EPUB”。';
+        await loadBooks();
+      }else{
+        pending.done=true;
+        pending.success=false;
+        savePending(pending);
+        paintProgress(100,'制作失败','这次没有成功，进度已经停止。',`任务编号 #${pending.issueNumber}，可以点下面重新提交。`,true);
+        $('status').textContent='任务没有成功';
+        $('helper').textContent='不是卡住了；云端任务已经报错结束。';
+      }
+      return;
+    }
+    const jobData=await githubJson(`${API}/actions/runs/${pending.runId}/jobs?per_page=5`);
+    const job=(jobData.jobs||[])[0];
+    if(!job){
+      paintProgress(14,'云端处理中','云端正在准备任务…',`任务编号 #${pending.issueNumber}`);
+      return;
+    }
+    const [percent,stage,message]=stageFromJob(job);
+    paintProgress(percent,stage,message,`任务编号 #${pending.issueNumber}`);
+  }catch(e){
+    if(progressActive){
+      const oldPercent=parseInt($('progressPercent').textContent,10)||8;
+      paintProgress(oldPercent,'继续等待中','暂时连不上 GitHub，正在自动重试…','进度不会丢失，请稍等。');
+    }
+  }finally{
+    polling=false;
+  }
+}
+async function resumeTask(){
+  if(!pending)pending=readPending();
+  if(!pending){idleStatus();return}
+  if(pending.done){
+    taskStart=pending.startedAt;
+    paintProgress(100,pending.success?'制作完成':'制作失败',pending.success?'🌸 整本 EPUB 已经做好，下方可以下载！':'这次没有成功，进度已经停止。',pending.success?'可以点下面的下载卡片。':'可以点下面重新提交。',!pending.success);
+    $('status').textContent=pending.success?'🌸 这本小说已经制作完成':'任务没有成功';
+    $('helper').textContent=pending.success?'在下面的下载卡片里点“下载 EPUB”。':'云端任务已经报错结束。';
+    await loadBooks();
+    return;
+  }
+  if(!pollTimer)pollTimer=setInterval(pollTask,7000);
+  pollTask();
+}
+
+async function loadBooks(){
+  try{
+    const list=await githubJson(`${API}/releases?per_page=8`);
     $('books').innerHTML=list.map(x=>{
       const a=x.assets&&x.assets[0]; if(!a)return '';
       return `<a class="book" href="${a.browser_download_url}"><b>${x.name}</b><br>下载 EPUB · ${Math.round(a.size/1024)} KB</a>`;
     }).join('');
   }catch(e){}
 }
-load();setInterval(load,15000);
+loadBooks();
+setInterval(()=>{if(!document.hidden)loadBooks()},60000);
+window.addEventListener('pageshow',resumeTask);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)resumeTask()});
+resumeTask();
 </script></body></html>

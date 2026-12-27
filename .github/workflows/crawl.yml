@@ -1,4 +1,5 @@
 name: 制作整本 EPUB
+run-name: "🌸 EPUB #${{ github.event.issue.number }}"
 
 on:
   issues:
