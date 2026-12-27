@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#fff6f8">
+<title>🌸 整本 EPUB</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;background:#fff6f8;color:#263039;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;display:flex;justify-content:center}
+main{width:min(92vw,620px);padding:52px 0 28px;text-align:center}.flower{font-size:66px}.title{font-size:30px;font-weight:800;margin:4px 0 8px}.sub{color:#747e86;font-size:15px;line-height:1.7}
+.search{margin-top:34px;background:#fff;border:1px solid #ffe0e8;border-radius:22px;padding:8px;display:flex;box-shadow:0 5px 16px #d9aab52b}
+input{flex:1;min-width:0;border:0;outline:0;background:transparent;padding:0 13px;font-size:16px;color:#263039}.pink{border:0;border-radius:16px;background:#e85378;color:#fff;font-weight:700;font-size:16px;padding:0 20px;min-height:48px}
+#start{width:100%;height:60px;border-radius:23px;margin-top:18px;font-size:18px}.card{margin-top:22px;background:#fff;border:1px solid #ffe0e8;border-radius:20px;padding:18px 16px;box-shadow:0 3px 12px #d9aab522}
+.tip{font-size:14px;color:#795e68;margin-top:12px;line-height:1.65}.foot{color:#968b86;font-size:12px;margin-top:30px}
+.book{display:block;text-decoration:none;color:#263039;background:#fff;border:1px solid #ffe0e8;border-radius:18px;padding:15px;margin-top:12px;text-align:left;box-shadow:0 3px 10px #d9aab51c}.book b{color:#d83e68}
+.progress-box{display:none;margin-top:16px;text-align:left}.progress-line{display:flex;justify-content:space-between;gap:10px;color:#765761;font-size:13px;font-weight:700;margin-bottom:8px}.progress-track{height:14px;border-radius:999px;background:#ffe1e9;overflow:hidden}.progress-fill{height:100%;width:0;background:#e85378;border-radius:999px;transition:width .45s ease}.progress-fill.failed{background:#cf4358}.progress-message{font-size:15px;font-weight:700;margin-top:11px;color:#3b3235}.progress-small{font-size:13px;color:#8a7b80;margin-top:5px}.retry{display:none;width:100%;margin-top:12px;min-height:46px}
+</style>
+</head>
+<body><main>
+<div class="flower">🌸</div><div class="title">🌸 整本 EPUB</div>
+<div class="sub">把整本小说，轻轻收进你的口袋阅读器</div>
+<div class="search"><input id="url" placeholder="把小说目录链接贴在这里…"><button id="paste" class="pink">粘贴</button></div>
+<button id="start" class="pink">开始制作整本 EPUB ✨</button>
+<div class="card">
+  <div id="status">🌸 粘贴链接后点开始，会进入 GitHub 提交任务</div>
+  <div id="helper" class="tip">制作由 GitHub Actions 在云端完成。提交后回到这里，就能看到实时进度。</div>
+  <div id="progressBox" class="progress-box">
+    <div class="progress-line"><span id="progressStage">正在连接云端…</span><span id="progressPercent">0%</span></div>
+    <div class="progress-track"><div id="progressFill" class="progress-fill"></div></div>
+    <div id="progressMessage" class="progress-message">正在查找刚才提交的任务…</div>
+    <div id="progressSmall" class="progress-small">已等待 0 秒</div>
+    <button id="retry" class="pink retry">重新提交这本书</button>
+  </div>
+</div>
+<div id="books"></div><div class="foot">蓝海搜书 · 多来源 · 原文真实章节 · KOReader / 图书</div>
+</main><script>
+const $=id=>document.getElementById(id);
+const owner=location.hostname.endsWith('.github.io')?location.hostname.split('.')[0]:'zhuzhouu';
+const seg=location.pathname.split('/').filter(Boolean);
+const repo=seg.length?seg[0]:'flower-epub';
+const APP_ROOT=new URL('../',location.href).href;
+const MANIFEST=new URL('releases.json',APP_ROOT).href;
+const STATUS=(token,seq)=>new URL(`status/${encodeURIComponent(token)}/${String(seq).padStart(3,'0')}.json`,APP_ROOT).href;
+const STORE='flower_epub_pending_v1';
+const HISTORY='flower_epub_history_v1';
+let pending=null, pollTimer=null, progressActive=false, taskStart=0;
+let books=[];
+
+function savePending(value){
+  pending=value;
+  if(value)localStorage.setItem(STORE,JSON.stringify(value));
+  else localStorage.removeItem(STORE);
+}
+function readPending(){
+  try{return JSON.parse(localStorage.getItem(STORE)||'null')}catch(e){return null}
+}
+function makeToken(){
+  const random=Math.random().toString(36).slice(2,9);
+  return `FLOWER-${Date.now().toString(36)}-${random}`;
+}
+function esc(value){
+  return String(value==null?'':value).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+}
+function readHistory(){
+  try{return JSON.parse(localStorage.getItem(HISTORY)||'[]')}catch(e){return []}
+}
+function rememberBook(state){
+  if(!state||!state.url||!state.title)return;
+  const item={name:state.title,url:state.url,size:Number(state.size)||0};
+  const next=[item,...readHistory().filter(x=>x.url!==item.url)].slice(0,20);
+  localStorage.setItem(HISTORY,JSON.stringify(next));
+}
+function renderBooks(){
+  $('books').innerHTML=books.map(x=>{
+    if(!x.url||!x.name)return '';
+    return `<a class="book" href="${esc(x.url)}"><b>${esc(x.name)}</b><br>下载 EPUB · ${Math.round((x.size||0)/1024)} KB</a>`;
+  }).join('');
+}
+function idleStatus(){
+  $('status').textContent='🌸 粘贴链接后点开始，会进入 GitHub 提交任务';
+  $('helper').textContent='制作由 GitHub Actions 在云端完成。提交后回到这里，就能看到实时进度。';
+  $('progressBox').style.display='none';
+  $('retry').style.display='none';
+}
+
+$('paste').onclick=async()=>{
+  const input=$('url');
+  input.focus();
+  input.setSelectionRange(input.value.length,input.value.length);
+  try{
+    const text=(await navigator.clipboard.readText()).trim();
+    if(!text)throw new Error('empty clipboard');
+    input.value=text;
+    input.blur();
+    if(!pending||pending.done){
+      $('status').textContent='🌸 链接已经粘贴，可以开始制作';
+      $('helper').textContent='点下面的“开始制作整本 EPUB ✨”。';
+    }
+  }catch(e){
+    $('status').textContent='请再点一次屏幕上白色小气泡里的“粘贴”';
+    $('helper').textContent='这是 iPhone Safari 的剪贴板保护，网站不能代替你越过这一次确认。';
+  }
+};
+
+async function submitToGithub(){
+  const url=$('url').value.trim();
+  if(!url){
+    $('status').textContent='请先粘贴小说目录链接';
+    $('helper').textContent='链接通常以 https:// 开头，并以 /catalog/ 结尾。';
+    return;
+  }
+  const token=makeToken();
+  savePending({url,token,startedAt:Date.now(),nextSeq:1,lastState:null,done:false,success:false});
+  const title='🌸 EPUB：'+url;
+  const body=`请保留下面这一行小说目录链接，不要修改：\n\n${url}\n\n<!-- ${token} -->\n\n提交后 GitHub Actions 会自动开始制作整本 EPUB。`;
+  $('status').textContent='已打开 GitHub 提交页，请只点一次绿色 Create';
+  $('helper').textContent='提交完成后，按左上角返回本网页，进度条会自动出现。';
+  location.href=`https://github.com/${owner}/${repo}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
+}
+$('start').onclick=submitToGithub;
+$('retry').onclick=submitToGithub;
+
+function formatSeconds(total){
+  total=Math.max(0,Math.floor(total));
+  if(total<60)return `${total} 秒`;
+  return `${Math.floor(total/60)} 分 ${total%60} 秒`;
+}
+function paintProgress(percent,stage,message,small,failed=false){
+  progressActive=true;
+  $('progressBox').style.display='block';
+  $('progressStage').textContent=stage;
+  $('progressPercent').textContent=`${Math.max(0,Math.min(100,Math.round(percent)))}%`;
+  $('progressFill').style.width=`${Math.max(0,Math.min(100,percent))}%`;
+  $('progressFill').classList.toggle('failed',failed);
+  $('progressMessage').textContent=message;
+  $('progressSmall').textContent=small;
+  $('retry').style.display=failed?'block':'none';
+}
+function updateElapsed(){
+  if(!progressActive||!taskStart)return;
+  if($('progressFill').classList.contains('failed')||$('progressPercent').textContent==='100%')return;
+  $('progressSmall').textContent=`已运行 ${formatSeconds((Date.now()-taskStart)/1000)}`;
+}
+setInterval(updateElapsed,1000);
+
+async function pollTask(){
+  if(!pending||pending.done)return;
+  try{
+    if(Date.now()-pending.startedAt>35*60*1000){
+      paintProgress(100,'任务已超时','这次没有拿到结果','已超过 35 分钟，请重新提交。',true);
+      return;
+    }
+    $('status').textContent='🌸 正在跟踪这本小说';
+    $('helper').textContent='不用反复刷新，本页会自动更新进度；可以保持屏幕常亮。';
+    taskStart=pending.startedAt;
+    let seq=Number(pending.nextSeq)||1;
+    let state=pending.lastState||null;
+    for(let count=0;count<20;count++){
+      const response=await fetch(`${STATUS(pending.token,seq)}?t=${Date.now()}`,{cache:'no-store'});
+      if(response.status===404)break;
+      if(!response.ok)throw new Error(`status ${response.status}`);
+      state=await response.json();
+      seq+=1;
+      pending.nextSeq=seq;
+      pending.lastState=state;
+      savePending(pending);
+    }
+    if(!state){
+      paintProgress(6,'等待确认','还没有收到云端进度…','如果刚才还没点绿色 Create，请返回点一次。');
+      return;
+    }
+    if(state.done&&!state.failed){
+      pending.done=true;
+      pending.success=true;
+      pending.finalState=state;
+      savePending(pending);
+      rememberBook(state);
+      books=[{name:state.title,url:state.url,size:state.size},...books.filter(x=>x.url!==state.url)];
+      renderBooks();
+      paintProgress(100,'制作完成','🌸 整本 EPUB 已经做好，下方可以下载！','已经完成');
+      $('status').textContent='🌸 这本小说已经制作完成';
+      $('helper').textContent='在下面的下载卡片里点“下载 EPUB”。';
+      await loadBooks(true);
+      return;
+    }
+    if(state.failed){
+      pending.done=true;
+      pending.success=false;
+      savePending(pending);
+      paintProgress(100,'制作失败',state.message||'这次没有成功，进度已经停止。','可以点下面重新提交。',true);
+      $('status').textContent='任务没有成功';
+      $('helper').textContent='不是卡住了；云端任务已经报错结束。';
+      return;
+    }
+    paintProgress(state.percent||10,state.stage||'云端处理中',state.message||'云端正在处理，请稍等…','');
+  }catch(e){
+    if(progressActive){
+      const oldPercent=parseInt($('progressPercent').textContent,10)||8;
+      paintProgress(oldPercent,'继续等待中','暂时还没有收到进度，正在自动重试…','进度不会丢失，请稍等。');
+    }
+  }
+}
+async function resumeTask(){
+  if(!pending)pending=readPending();
+  if(!pending){idleStatus();return}
+  if(pending.done){
+    taskStart=pending.startedAt;
+    if(pending.success&&pending.finalState)rememberBook(pending.finalState);
+    paintProgress(100,pending.success?'制作完成':'制作失败',pending.success?'🌸 整本 EPUB 已经做好，下方可以下载！':'这次没有成功，进度已经停止。',pending.success?'可以点下面的下载卡片。':'可以点下面重新提交。',!pending.success);
+    $('status').textContent=pending.success?'🌸 这本小说已经制作完成':'任务没有成功';
+    $('helper').textContent=pending.success?'在下面的下载卡片里点“下载 EPUB”。':'云端任务已经报错结束。';
+    await loadBooks();
+    return;
+  }
+  if(!pollTimer)pollTimer=setInterval(pollTask,7000);
+  pollTask();
+}
+
+async function loadBooks(force=false){
+  try{
+    const url=MANIFEST+(force?`?t=${Date.now()}`:'');
+    const response=await fetch(url,{cache:force?'no-store':'default'});
+    if(!response.ok)return;
+    const manifest=await response.json();
+    const merged=[...readHistory(),...manifest];
+    const seen=new Set();
+    books=merged.filter(x=>x&&x.url&&!seen.has(x.url)&&seen.add(x.url));
+    renderBooks();
+  }catch(e){}
+}
+loadBooks();
+window.addEventListener('pageshow',resumeTask);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)resumeTask()});
+resumeTask();
+</script></body></html>
