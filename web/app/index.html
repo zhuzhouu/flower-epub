@@ -118,9 +118,17 @@ async function submitToGithub(){
   $('retry').textContent='重新提交这本书';
   const title='🌸 EPUB：'+url;
   const body=`请保留下面这一行小说目录链接，不要修改：\n\n${url}\n\n<!-- ${token} -->\n\n提交后 GitHub Actions 会自动开始制作整本 EPUB。`;
-  $('status').textContent='已打开 GitHub 提交页，请只点一次绿色 Create';
-  $('helper').textContent='提交完成后，按左上角返回本网页，进度条会自动出现。';
-  location.href=`https://github.com/${owner}/${repo}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
+  const issueUrl=`https://github.com/${owner}/${repo}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
+  const githubTab=window.open(issueUrl,'_blank');
+  if(githubTab){
+    try{githubTab.opener=null}catch(e){}
+    $('status').textContent='已在新标签页打开 GitHub';
+    $('helper').textContent='在新标签页登录并点一次绿色 Create，然后关闭新标签页；本页会继续显示进度。';
+  }else{
+    $('status').textContent='浏览器拦截了新标签页，正在当前页打开 GitHub';
+    $('helper').textContent='点一次绿色 Create 后，重新打开本站即可看到进度。';
+    location.href=issueUrl;
+  }
 }
 $('start').onclick=submitToGithub;
 $('retry').onclick=submitToGithub;

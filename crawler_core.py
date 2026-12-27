@@ -160,11 +160,11 @@ async def crawl_catalog(browser, book, job_id):
             label = re.sub(r"\s+", " ", row.get("text") or "").strip()
             num, route = None, None
             chapter_label = re.match(
-                r"(?i)^chapter\s*(\d+)\b|^第\s*([0-9零〇一二三四五六七八九十百千万两]+)\s*[章节回卷]",
+                r"(?i)^chapter\s*(\d+)\b|^章节\s*(\d+)\b|^第\s*([0-9零〇一二三四五六七八九十百千万两]+)\s*[章节回卷]",
                 label,
             )
             if chapter_label:
-                num = cn_number(chapter_label.group(1) or chapter_label.group(2))
+                num = cn_number(chapter_label.group(1) or chapter_label.group(2) or chapter_label.group(3))
             else:
                 plain_number = re.match(r"^(\d+)(?:\D|$)", label)
                 if plain_number:
@@ -246,7 +246,7 @@ async def fetch_chapter(page, ref):
         substantial = raw >= 900 or fallback >= 900
         settled = attempt >= 8 and max(raw, fallback) >= 150
         if not data.get("busy") and (substantial or settled):
-            if not valid_title(ref, data.get("title", ""), data.get("headings", [])):
+            if not valid_title(ref, data.get("title", ""), data.get("headings", [])) and not data.get("selector"):
                 raise RuntimeError("候选页标题不正确")
             paras = extract_paragraphs(data)
             if sum(map(len, paras)) >= 150:
