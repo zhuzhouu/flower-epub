@@ -116,7 +116,9 @@ def parse_book_url(raw):
             return {"id": book_id, "origin": origin, "base": base, "catalog": base + "catalog/"}
     if len(segments) >= 2 and any(re.search(r"\d", part) for part in segments[-2:]):
         origin = f"{u.scheme}://{u.netloc}"
-        path = "/" + "/".join(segments) + "/"
+        path = u.path or "/"
+        if not path.startswith("/"):
+            path = "/" + path
         catalog = origin + path
         book_id = "-".join(segments[-2:])
         return {
