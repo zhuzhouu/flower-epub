@@ -387,10 +387,26 @@ async def wait_page_paragraphs(page, ref):
     raise RuntimeError("正文没有加载完整")
 
 
+def continuation_key(url):
+    parsed = urlsplit(url)
+    path = parsed.path
+    numbered = re.search(r"/(\d+)(?:_\d+)?\.html?$", path)
+    if numbered:
+        return f"{parsed.netloc}:{numbered.group(1)}"
+    normalized = re.sub(
+        r"(?:[_/-](?:page|p)?\d+)(\.(?:html?|php))$",
+        r"\1",
+        path,
+        flags=re.I,
+    )
+    return f"{parsed.netloc}:{normalized}"
+
+
 async def fetch_chapter(page, ref):
     collected = []
     visited = set()
     current = ref["url"]
+    chapter_key = continuation_key(ref["url"])
     for _ in range(60):
         if not current or current in visited:
             break
@@ -398,7 +414,7 @@ async def fetch_chapter(page, ref):
         await goto(page, current)
         collected.extend(await wait_page_paragraphs(page, ref))
         next_url = await page.evaluate(NEXT_PAGE_JS)
-        if not next_url or next_url in visited:
+        if not next_url or next_url in visited or continuation_key(next_url) != chapter_key:
             break
         current = next_url
     if not collected:
