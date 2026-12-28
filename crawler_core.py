@@ -59,6 +59,27 @@ COVER_TITLE_JS = """() => {
   );
   return meta?(meta.content||'').trim():'';
 }"""
+AUTHOR_JS = """() => {
+  const metas=[
+    'meta[property="og:novel:author"]','meta[name="og:novel:author"]',
+    'meta[name="author"]','meta[property="book:author"]'
+  ];
+  for(const s of metas){
+    const e=document.querySelector(s);
+    const text=e?(e.content||'').trim():'';
+    if(text)return text;
+  }
+  const sels=['.author a.b','.author a','.author','.book-author','.book_author','.bookAuthor','#author'];
+  for(const s of sels){
+    const e=document.querySelector(s);
+    let text=e?(e.innerText||e.textContent||'').trim():'';
+    text=text.replace(/^(?:作\\s*者|author)\\s*[:：]\\s*/i,'').trim();
+    if(text)return text;
+  }
+  const body=document.body?(document.body.innerText||''):'';
+  const m=body.match(/(?:作\\s*者|author)\\s*[:：]\\s*([^\\n\\r]+)/i);
+  return m?m[1].trim():'';
+}"""
 CHAPTER_JS = """() => {
   const sels=['.RBGsectionThree-content','#chapterContent','#chaptercontent',
     '#content','.chapter-content','.chapter_content','.read-content','.content',
@@ -206,6 +227,7 @@ async def crawl_generic_catalog(browser, book, job_id):
         await goto(page, book["catalog"])
         await page.wait_for_timeout(1800)
         cover_title = await page.evaluate(COVER_TITLE_JS)
+        cover_author = await page.evaluate(AUTHOR_JS)
         title_raw = await page.title()
         rows = await page.evaluate(GENERIC_CATALOG_JS)
         base = urlsplit(book["catalog"])
@@ -234,7 +256,8 @@ async def crawl_generic_catalog(browser, book, job_id):
             raise RuntimeError("目录页中没有找到章节链接")
         update(job_id, message=f"目录识别完成，共 {len(items)} 章")
         title = clean_book_title(cover_title) or clean_book_title(title_raw) or "未命名"
-        return title, items_to_chapters(items)
+        author = clean_author_name(cover_author)
+        return title, author, items_to_chapters(items)
     finally:
         await ctx.close()
 
@@ -254,6 +277,7 @@ async def crawl_catalog(browser, book, job_id):
     }""")
     await page.wait_for_timeout(1200)
     cover_title = await page.evaluate(COVER_TITLE_JS)
+    cover_author = await page.evaluate(AUTHOR_JS)
     await goto(page, book["catalog"])
     await page.wait_for_selector("li.BCsectionTwo-top-chapter a", timeout=25000)
     title_raw = await page.title()
@@ -269,6 +293,7 @@ async def crawl_catalog(browser, book, job_id):
         rows = await page.evaluate(CATALOG_JS)
         for row in rows:
             label = re.sub(r"\s+", " ", row.get("text") or "").strip()
+            hidden_label = ""
             num, route = None, None
             chapter_label = re.match(
                 r"(?i)^chapter\s*(\d+)\b|^章节\s*(\d+)\b|^第\s*([0-9零〇一二三四五六七八九十百千万两]+)\s*[章节回卷]",
@@ -294,6 +319,16 @@ async def crawl_catalog(browser, book, job_id):
                         num = int(m.group(1))
                     elif clean and not label:
                         label = clean
+                    elif (
+                        clean
+                        and not m
+                        and not hidden_label
+                        and len(clean) <= 100
+                        and re.search(r"[\u4e00-\u9fff]{2}", clean)
+                    ):
+                        hidden_label = re.sub(r"\s+", " ", clean).strip()
+            if hidden_label and not chapter_title_remainder(label):
+                label = hidden_label
             if route and route not in seen:
                 seen.add(route)
                 items.append({"num": num, "id": route_id(route), "url": route, "label": label})
@@ -315,7 +350,7 @@ async def crawl_catalog(browser, book, job_id):
                 continue
             chapters.append({"number": sequence, "candidates": [x]})
             sequence += 1
-    return title, chapters
+    return title, clean_author_name(cover_author), chapters
 
 
 def clean_book_title(raw):
@@ -334,6 +369,15 @@ def clean_book_title(raw):
     if title in {"", "小说章节目录", "小说在线阅读", "小说作品", "小说"}:
         return ""
     return title
+
+
+def clean_author_name(raw):
+    author = re.sub(r"\s+", " ", raw or "").strip()
+    author = re.sub(r"[\u200b-\u200f\u202a-\u202e\u2060\ufeff]", "", author)
+    author = re.sub(r"^(?:作\s*者|author)\s*[:：]\s*", "", author, flags=re.I).strip()
+    if author in {"", "未知", "未知作者", "佚名", "anonymous", "unknown"}:
+        return ""
+    return author[:80]
 
 
 def valid_title(ref, title, headings):
@@ -519,8 +563,10 @@ def reflow(parts):
     ]
 
 
-def build_epub(title, chapters):
-    safe = re.sub(r'[\\/:*?"<>|\s]+', "_", title).strip("_") or "novel"
+def build_epub(title, chapters, author=""):
+    display_name = f"{title} By {author}" if author else title
+    safe = re.sub(r'[\\/:*?"<>|]+', "_", display_name).strip(" ._") or "novel"
+    safe = re.sub(r"\s+", " ", safe)
     out = BOOKS / f"{safe}.epub"
     html_parts = []
     for c in chapters:
@@ -565,10 +611,15 @@ p {
         css_path = Path(td) / "novel.css"
         src.write_text(doc, encoding="utf-8")
         css_path.write_text(css, encoding="utf-8")
-        subprocess.run([shutil.which("pandoc") or "pandoc", str(src), "--from=html", "--to=epub3",
-                        "--metadata", f"title={title}", "--metadata", "lang=zh-CN",
-                        "--css", str(css_path),
-                        "--toc", "--split-level=1", "-o", str(out)], check=True)
+        args = [
+            shutil.which("pandoc") or "pandoc", str(src), "--from=html", "--to=epub3",
+            "--metadata", f"title={title}", "--metadata", "lang=zh-CN",
+            "--css", str(css_path),
+            "--toc", "--split-level=1", "-o", str(out),
+        ]
+        if author:
+            args[8:8] = ["--metadata", f"author={author}"]
+        subprocess.run(args, check=True)
     return out
 
 
@@ -576,8 +627,8 @@ async def crawl(book, job_id):
     async with async_playwright() as p:
         browser = await p.chromium.launch(headless=True, args=["--disable-blink-features=AutomationControlled"])
         try:
-            title, catalog = await crawl_catalog(browser, book, job_id)
-            update(job_id, title=title, total=len(catalog), message=f"目录完成，共 {len(catalog)} 章")
+            title, author, catalog = await crawl_catalog(browser, book, job_id)
+            update(job_id, title=title, author=author, total=len(catalog), message=f"目录完成，共 {len(catalog)} 章")
             key = hashlib.sha1((book["origin"] + book["id"]).encode()).hexdigest()[:16]
             cdir = CACHE / key
             cdir.mkdir(exist_ok=True)
@@ -674,9 +725,9 @@ async def crawl(book, job_id):
             parts.sort(key=lambda x: x["number"])
             chapters = reflow(parts)
             update(job_id, message=f"正在按原文真实章节排版（{len(parts)}页 → {sum(1 for x in chapters if x['number']>0)}章）…")
-            out = await asyncio.to_thread(build_epub, title, chapters)
+            out = await asyncio.to_thread(build_epub, title, chapters, author)
             true_count = sum(1 for x in chapters if x["number"] > 0)
-            update(job_id, status="done", title=title, file=out.name, chapters=true_count,
+            update(job_id, status="done", title=title, author=author, file=out.name, chapters=true_count,
                    message=f"完成：{true_count} 章，已生成 EPUB")
         finally:
             await browser.close()
