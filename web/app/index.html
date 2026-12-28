@@ -346,8 +346,15 @@ async function loadBooks(force=false){
 }
 loadBooks();
 showTokenState();
-window.addEventListener('pageshow',()=>{$('url').value='';resumeTask()});
+function resetPageState(){
+  $('url').value='';
+  savePending(null);
+  pending=null;
+  progressActive=false;
+  taskStart=0;
+  idleStatus();
+}
+window.addEventListener('pageshow',resetPageState);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)resumeTask()});
-$('url').value='';
-resumeTask();
+resetPageState();
 </script></body></html>
