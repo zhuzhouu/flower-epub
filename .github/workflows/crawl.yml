@@ -115,6 +115,24 @@ jobs:
             gh issue comment "$ISSUE_NUMBER" --body "🌸 制作完成，点这里下载： $url"
           fi
           gh workflow run deploy-pages.yml --ref main
+      - name: Upload EPUB to Jianguoyun
+        env:
+          NUTSTORE_URL: ${{ secrets.JIANGUOYUN_WEBDAV_URL }}
+          NUTSTORE_USER: ${{ secrets.JIANGUOYUN_USERNAME }}
+          NUTSTORE_PASS: ${{ secrets.JIANGUOYUN_APP_PASSWORD }}
+        run: |
+          if [ -z "$NUTSTORE_URL" ] || [ -z "$NUTSTORE_USER" ] || [ -z "$NUTSTORE_PASS" ]; then
+            echo "坚果云 WebDAV Secrets 未配置"
+            exit 1
+          fi
+          file="$(find dist -maxdepth 1 -name '*.epub' -print -quit)"
+          name="$(basename "$file" .epub)"
+          filename="${name}.epub"
+          encoded="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$filename")"
+          base="${NUTSTORE_URL%/}"
+          curl --fail --silent --show-error --retry 3 --retry-delay 2 \
+            --user "${NUTSTORE_USER}:${NUTSTORE_PASS}" \
+            --upload-file "$file" "${base}/books/${encoded}" -o /dev/null
       - name: Report failure
         if: (failure() || cancelled()) && steps.progress.outputs.token != ''
         env:
