@@ -38,6 +38,18 @@ CATALOG_JS = """() => Array.from(document.querySelectorAll(
     text:(a.innerText||'').trim(),
     attrs:Object.fromEntries(Array.from(a.attributes).map(x=>[x.name,x.value]))
   }))"""
+COVER_TITLE_JS = """() => {
+  const sels=['h1.book label a.w','h1.book a','h1.book','.book-name','.book_name','.bookName'];
+  for(const s of sels){
+    const e=document.querySelector(s);
+    const text=e?(e.innerText||e.textContent||'').trim():'';
+    if(text)return text;
+  }
+  const meta=document.querySelector(
+    'meta[property="og:novel:book_name"],meta[name="og:novel:book_name"],meta[property="og:title"]'
+  );
+  return meta?(meta.content||'').trim():'';
+}"""
 CHAPTER_JS = """() => {
   const sels=['.RBGsectionThree-content','#chapterContent','#chaptercontent',
     '#content','.chapter-content','.chapter_content','.read-content','.content',
@@ -147,10 +159,11 @@ async def crawl_catalog(browser, book, job_id):
         .find(x=>(x.innerText||'').trim()==='同意'); if(a)a.click(); }
     }""")
     await page.wait_for_timeout(1200)
+    cover_title = await page.evaluate(COVER_TITLE_JS)
     await goto(page, book["catalog"])
     await page.wait_for_selector("li.BCsectionTwo-top-chapter a", timeout=25000)
     title_raw = await page.title()
-    title = re.split(r"_小说完整章节目录", title_raw, maxsplit=1)[0].strip() or "未命名"
+    title = clean_book_title(cover_title) or clean_book_title(title_raw) or "未命名"
     hrefs = await page.evaluate("() => Array.from(document.querySelectorAll('a[href]')).map(a=>a.href)")
     pattern = re.compile(re.escape(book["catalog"]) + r"\d+\.html$")
     pages = [book["catalog"]] + sorted(set(x for x in hrefs if pattern.match(x)))
@@ -209,6 +222,24 @@ async def crawl_catalog(browser, book, job_id):
             chapters.append({"number": sequence, "candidates": [x]})
             sequence += 1
     return title, chapters
+
+
+def clean_book_title(raw):
+    title = re.sub(r"\s+", " ", raw or "").strip()
+    title = re.sub(r"[\u200b-\u200f\u202a-\u202e\u2060\ufeff]", "", title)
+    if re.fullmatch(
+        r"(?:小说章节目录|小说在线阅读|小说作品)(?:\s*[-_]\s*.*)?",
+        title,
+    ):
+        return ""
+    title = re.split(
+        r"\s*[-_]\s*(?:小说完整章节目录|小说章节目录|小说在线阅读|小说作品).*$",
+        title,
+        maxsplit=1,
+    )[0].strip()
+    if title in {"", "小说章节目录", "小说在线阅读", "小说作品", "小说"}:
+        return ""
+    return title
 
 
 def valid_title(ref, title, headings):
