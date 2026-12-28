@@ -80,7 +80,7 @@ jobs:
           if [ -n "$JOB_TOKEN" ]; then
             python3 status_update.py "$JOB_TOKEN" running 96 "正在发布下载" "马上完成，正在把 EPUB 放进网页下载区…"
           fi
-          file="$(find dist -maxdepth 1 -name '*.epub' -print -quit)"
+          file="$(find dist -maxdepth 1 -name '*.epub' ! -name 'flower-[0-9]*.epub' -print -quit)"
           name="$(basename "$file" .epub)"
           ascii_file="dist/flower-${GITHUB_RUN_ID}.epub"
           cp "$file" "$ascii_file"
@@ -125,7 +125,7 @@ jobs:
             echo "坚果云 WebDAV Secrets 未配置"
             exit 1
           fi
-          file="$(find dist -maxdepth 1 -name '*.epub' -print -quit)"
+          file="$(find dist -maxdepth 1 -name '*.epub' ! -name 'flower-[0-9]*.epub' -print -quit)"
           name="$(basename "$file" .epub)"
           filename="${name}.epub"
           encoded="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$filename")"
