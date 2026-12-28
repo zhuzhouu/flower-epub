@@ -38,6 +38,15 @@ CATALOG_JS = """() => Array.from(document.querySelectorAll(
     text:(a.innerText||'').trim(),
     attrs:Object.fromEntries(Array.from(a.attributes).map(x=>[x.name,x.value]))
   }))"""
+GENERIC_CATALOG_JS = """() => Array.from(document.querySelectorAll('a[href]')).map(
+  a => ({href:a.href,text:(a.innerText||'').trim()})
+)"""
+NEXT_PAGE_JS = """() => {
+  const a=Array.from(document.querySelectorAll('a[href]')).find(
+    x=>/^(下一页|下一頁)$/.test((x.innerText||'').trim())
+  );
+  return a?a.href:'';
+}"""
 COVER_TITLE_JS = """() => {
   const sels=['h1.book label a.w','h1.book a','h1.book','.book-name','.book_name','.bookName'];
   for(const s of sels){
@@ -53,7 +62,8 @@ COVER_TITLE_JS = """() => {
 CHAPTER_JS = """() => {
   const sels=['.RBGsectionThree-content','#chapterContent','#chaptercontent',
     '#content','.chapter-content','.chapter_content','.read-content','.content',
-    '.novel-content','.article-content','#BookText','#txtContent','article'];
+    '.novel-content','.novelcontent','#novelcontent','.article-content',
+    '#BookText','#txtContent','article'];
   let box=null,used='';
   for(const s of sels){const e=document.querySelector(s);
     if(e){
@@ -104,7 +114,19 @@ def parse_book_url(raw):
             origin = f"{u.scheme}://{u.netloc}"
             base = f"{origin}/book/{book_id}/"
             return {"id": book_id, "origin": origin, "base": base, "catalog": base + "catalog/"}
-    raise ValueError("网址中找不到 /book/书号/")
+    if len(segments) >= 2 and any(re.search(r"\d", part) for part in segments[-2:]):
+        origin = f"{u.scheme}://{u.netloc}"
+        path = "/" + "/".join(segments) + "/"
+        catalog = origin + path
+        book_id = "-".join(segments[-2:])
+        return {
+            "id": book_id,
+            "origin": origin,
+            "base": catalog,
+            "catalog": catalog,
+            "generic": True,
+        }
+    raise ValueError("这个网址不是书籍页或目录页")
 
 
 def route_id(url):
@@ -147,7 +169,77 @@ async def new_mobile_context(browser):
     return c
 
 
+def chapter_number_from_label(label):
+    chapter_label = re.match(
+        r"(?i)^chapter\s*(\d+)\b|^章节\s*(\d+)\b|^第\s*([0-9零〇一二三四五六七八九十百千万两]+)\s*[章节回卷]",
+        label,
+    )
+    if chapter_label:
+        return cn_number(chapter_label.group(1) or chapter_label.group(2) or chapter_label.group(3))
+    plain_number = re.match(r"^(\d+)(?:\D|$)", label)
+    return int(plain_number.group(1)) if plain_number else None
+
+
+def items_to_chapters(items):
+    if all(x["num"] is not None and x["num"] > 0 for x in items):
+        groups = {}
+        for item in items:
+            groups.setdefault(item["num"], []).append(item)
+        return [{"number": n, "candidates": groups[n]} for n in sorted(groups)]
+    ordered = sorted(items, key=lambda x: x["id"])
+    chapters, sequence = [], 1
+    for item in ordered:
+        if re.fullmatch(r"[-—–_=*·.．\s]+(?:上|中|下)?[-—–_=*·.．\s]*", item["label"]):
+            sequence += 1
+            continue
+        chapters.append({"number": sequence, "candidates": [item]})
+        sequence += 1
+    return chapters
+
+
+async def crawl_generic_catalog(browser, book, job_id):
+    ctx = await new_mobile_context(browser)
+    page = await ctx.new_page()
+    try:
+        await goto(page, book["catalog"])
+        await page.wait_for_timeout(1800)
+        cover_title = await page.evaluate(COVER_TITLE_JS)
+        title_raw = await page.title()
+        rows = await page.evaluate(GENERIC_CATALOG_JS)
+        base = urlsplit(book["catalog"])
+        base_path = base.path.rstrip("/")
+        pattern = re.compile(r"^" + re.escape(base_path) + r"/\d+\.html$")
+        items, seen = [], set()
+        for row in rows:
+            href = row.get("href") or ""
+            parsed = urlsplit(href)
+            if parsed.scheme not in ("http", "https") or parsed.netloc.lower() != base.netloc.lower():
+                continue
+            if not pattern.fullmatch(parsed.path):
+                continue
+            route = f"{parsed.scheme}://{parsed.netloc}{parsed.path}"
+            if route in seen:
+                continue
+            seen.add(route)
+            label = re.sub(r"\s+", " ", row.get("text") or "").strip()
+            items.append({
+                "num": chapter_number_from_label(label),
+                "id": route_id(route),
+                "url": route,
+                "label": label,
+            })
+        if not items:
+            raise RuntimeError("目录页中没有找到章节链接")
+        update(job_id, message=f"目录识别完成，共 {len(items)} 章")
+        title = clean_book_title(cover_title) or clean_book_title(title_raw) or "未命名"
+        return title, items_to_chapters(items)
+    finally:
+        await ctx.close()
+
+
 async def crawl_catalog(browser, book, job_id):
+    if book.get("generic"):
+        return await crawl_generic_catalog(browser, book, job_id)
     ctx = await new_mobile_context(browser)
     page = await ctx.new_page()
     await goto(page, book["base"])
@@ -258,6 +350,7 @@ def extract_paragraphs(data):
     ignored = (
         "本章尚未读完", "请点击下一页", "正在解锁", "请稍等", "Loading",
         "未加载完", "尝试更换", "退出阅读模式", "关闭广告屏蔽", "移动流量", "多多收藏",
+        "内容未完", "下一页继续阅读",
     )
     def clean(items):
         out = []
@@ -274,8 +367,7 @@ def extract_paragraphs(data):
     return paras
 
 
-async def fetch_chapter(page, ref):
-    await goto(page, ref["url"])
+async def wait_page_paragraphs(page, ref):
     for attempt in range(25):
         await page.wait_for_timeout(1500 if attempt else 2000)
         data = await page.evaluate(CHAPTER_JS)
@@ -284,7 +376,7 @@ async def fetch_chapter(page, ref):
         substantial = raw >= 900 or fallback >= 900
         settled = attempt >= 8 and max(raw, fallback) >= 150
         has_container = bool(data.get("selector"))
-        short_ready = has_container and attempt >= 4
+        short_ready = has_container and attempt >= 1
         if not data.get("busy") and (substantial or settled or short_ready):
             if not valid_title(ref, data.get("title", ""), data.get("headings", [])) and not has_container:
                 raise RuntimeError("候选页标题不正确")
@@ -293,6 +385,25 @@ async def fetch_chapter(page, ref):
             if text_length >= 150 or (has_container and text_length >= 2):
                 return paras
     raise RuntimeError("正文没有加载完整")
+
+
+async def fetch_chapter(page, ref):
+    collected = []
+    visited = set()
+    current = ref["url"]
+    for _ in range(60):
+        if not current or current in visited:
+            break
+        visited.add(current)
+        await goto(page, current)
+        collected.extend(await wait_page_paragraphs(page, ref))
+        next_url = await page.evaluate(NEXT_PAGE_JS)
+        if not next_url or next_url in visited:
+            break
+        current = next_url
+    if not collected:
+        raise RuntimeError("正文没有加载完整")
+    return collected
 
 
 def cn_number(raw):
