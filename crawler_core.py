@@ -443,6 +443,45 @@ def cn_number(raw):
     return total + current
 
 
+def chapter_title_remainder(raw):
+    title = re.sub(r"\s+", " ", raw or "").strip()
+    title = re.sub(r"[\u200b-\u200f\u202a-\u202e\u2060\ufeff]", "", title)
+    title = re.sub(r"\(\s*\d+\s*/\s*\d+\s*\)\s*$", "", title).strip()
+    title = re.sub(
+        r"^(?:第\s*[0-9零〇一二三四五六七八九十百千万两]+\s*[章节回卷]"
+        r"|章节\s*\d+|chapter\s*\d+)\s*[：:、.．·—\-]?\s*",
+        "",
+        title,
+        flags=re.I,
+    )
+    title = re.sub(r"^\d+\s*[、.．:：)\]）\-—]\s*", "", title).strip()
+    return "" if title in {"正文", "章节", "未命名", "无标题"} else title
+
+
+def first_sentence_title(paragraphs):
+    for paragraph in paragraphs:
+        text = re.sub(r"\s+", " ", paragraph or "").strip()
+        if len(text) < 2:
+            continue
+        match = re.search(r"^.*?[。！？!?](?:[”’」』》）】])?", text)
+        sentence = match.group(0).strip() if match else text
+        if len(sentence) > 52:
+            sentence = sentence[:52].rstrip() + "…"
+        return sentence
+    return ""
+
+
+def fallback_chapter_label(part):
+    number = part.get("number")
+    remainder = chapter_title_remainder(part.get("title", ""))
+    if remainder:
+        return f"第 {number} 章 · {remainder}"
+    sentence = first_sentence_title(part.get("paragraphs", []))
+    if sentence:
+        return f"第 {number} 章 · {sentence}"
+    return f"第 {number} 章"
+
+
 def reflow(parts):
     pat = re.compile(r"^第([0-9零〇一二三四五六七八九十百千万两]+)章(?:\s*[：:、.．·—\- ]\s*(.*))?$")
     out, front, current, last, markers = [], [], None, 0, 0
@@ -471,7 +510,7 @@ def reflow(parts):
     return [
         {
             "number": x["number"],
-            "label": f"第 {x['number']} 章",
+            "label": fallback_chapter_label(x),
             "paragraphs": x["paragraphs"],
         }
         for x in parts
@@ -555,6 +594,7 @@ async def crawl(book, job_id):
                         old = json.loads(path.read_text("utf-8"))
                         if old.get("url") in {x["url"] for x in entry["candidates"]}:
                             data = old
+                            data.setdefault("title", entry["candidates"][0].get("label", ""))
                     except Exception:
                         pass
                 if data is not None:
@@ -567,7 +607,12 @@ async def crawl(book, job_id):
                     for ref in entry["candidates"]:
                         try:
                             paras = await fetch_chapter(page, ref)
-                            data = {"number": entry["number"], "url": ref["url"], "paragraphs": paras}
+                            data = {
+                                "number": entry["number"],
+                                "url": ref["url"],
+                                "title": ref.get("label", ""),
+                                "paragraphs": paras,
+                            }
                             path.write_text(json.dumps(data, ensure_ascii=False), "utf-8")
                             break
                         except Exception as exc:
