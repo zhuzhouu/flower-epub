@@ -36,7 +36,9 @@ PLATFORM = 'Object.defineProperty(Navigator.prototype,"platform",{get:()=>"iPhon
 CATALOG_JS = """() => Array.from(document.querySelectorAll(
   'li.BCsectionTwo-top-chapter a')).map(a => ({
     text:(a.innerText||'').trim(),
-    attrs:Object.fromEntries(Array.from(a.attributes).map(x=>[x.name,x.value]))
+    attrs:Object.fromEntries(Array.from(a.attributes).map(x=>[x.name,x.value])),
+    parentAttrs:Object.fromEntries(Array.from((a.closest('li')||{attributes:[]}).attributes||[])
+      .map(x=>[x.name,x.value]))
   }))"""
 GENERIC_CATALOG_JS = """() => Array.from(document.querySelectorAll('a[href]')).map(
   a => ({href:a.href,text:(a.innerText||'').trim()})
@@ -294,6 +296,10 @@ async def crawl_catalog(browser, book, job_id):
         for row in rows:
             label = re.sub(r"\s+", " ", row.get("text") or "").strip()
             hidden_label = ""
+            hidden_order = None
+            for key, val in (row.get("parentAttrs") or {}).items():
+                if key.startswith("data-") and re.fullmatch(r"\d+", (val or "").strip()):
+                    hidden_order = int(val.strip())
             num, route = None, None
             chapter_label = re.match(
                 r"(?i)^chapter\s*(\d+)\b|^章节\s*(\d+)\b|^第\s*([0-9零〇一二三四五六七八九十百千万两]+)\s*[章节回卷]",
@@ -331,11 +337,26 @@ async def crawl_catalog(browser, book, job_id):
                 label = hidden_label
             if route and route not in seen:
                 seen.add(route)
-                items.append({"num": num, "id": route_id(route), "url": route, "label": label})
+                items.append({
+                    "num": num,
+                    "hidden_order": hidden_order,
+                    "id": route_id(route),
+                    "url": route,
+                    "label": label,
+                })
         update(job_id, message=f"正在读取目录第 {pi}/{len(pages)} 页…")
     await ctx.close()
     if not items:
         raise RuntimeError("目录中没有解析到章节")
+    hidden_orders = [x.get("hidden_order") for x in items]
+    if len(hidden_orders) == len(items) and None not in hidden_orders:
+        ordered_values = sorted(hidden_orders)
+        if ordered_values == list(range(len(items))):
+            for item in items:
+                item["num"] = item["hidden_order"] + 1
+        elif ordered_values == list(range(1, len(items) + 1)):
+            for item in items:
+                item["num"] = item["hidden_order"]
     if all(x["num"] is not None and x["num"] > 0 for x in items):
         groups = {}
         for x in items:
