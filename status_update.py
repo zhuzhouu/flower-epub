@@ -74,15 +74,10 @@ def main():
             json.dumps(body),
         )
         if result.returncode == 0:
-            deployed = subprocess.run(
-                ["gh", "workflow", "run", "deploy-pages.yml", "--ref", "main"],
-                text=True,
-                capture_output=True,
-                env=os.environ,
-            )
-            if deployed.returncode == 0:
-                return
-            raise RuntimeError(f"进度已写入，但网页部署启动失败：{deployed.stderr.strip()}")
+            # GitHub Pages is deployed once by the workflow after the EPUB and
+            # download list are ready.  Deploying for every progress file made
+            # the page runs cancel each other and could leave the page at 10%.
+            return
         last_error = result.stderr.strip()
         time.sleep(1 + attempt)
     raise RuntimeError(f"无法更新任务进度：{last_error}")

@@ -63,7 +63,9 @@ const seg=location.pathname.split('/').filter(Boolean);
 const repo=seg.length?seg[0]:'flower-epub';
 const APP_ROOT=new URL('../',location.href).href;
 const MANIFEST=new URL('releases.json',APP_ROOT).href;
-const STATUS=(token,seq)=>new URL(`status/${encodeURIComponent(token)}/${String(seq).padStart(3,'0')}.json`,APP_ROOT).href;
+const STATUS_PATH=(token,seq)=>`web/status/${encodeURIComponent(token)}/${String(seq).padStart(3,'0')}.json`;
+const STATUS_RAW=(token,seq)=>`https://raw.githubusercontent.com/${owner}/${repo}/main/${STATUS_PATH(token,seq)}`;
+const STATUS_API=(token,seq)=>`https://api.github.com/repos/${owner}/${repo}/contents/${STATUS_PATH(token,seq)}`;
 const STORE='flower_epub_pending_v2';
 const HISTORY='flower_epub_history_v1';
 const TOKEN_KEY='flower_epub_github_token_v1';
@@ -246,6 +248,21 @@ function updateElapsed(){
 }
 setInterval(updateElapsed,1000);
 
+async function readStatus(token,seq){
+  const stamp=Date.now();
+  try{
+    const raw=await fetch(`${STATUS_RAW(token,seq)}?t=${stamp}`,{cache:'no-store'});
+    if(raw.ok)return await raw.json();
+  }catch(e){}
+  const response=await fetch(`${STATUS_API(token,seq)}?ref=main&t=${stamp}`,{
+    cache:'no-store',
+    headers:{Accept:'application/vnd.github.raw+json'}
+  });
+  if(response.status===404)return null;
+  if(!response.ok)throw new Error(`status ${response.status}`);
+  return response.json();
+}
+
 async function pollTask(){
   if(!pending||pending.done)return;
   try{
@@ -259,10 +276,9 @@ async function pollTask(){
     let seq=Number(pending.nextSeq)||1;
     let state=pending.lastState||null;
     for(let count=0;count<20;count++){
-      const response=await fetch(`${STATUS(pending.token,seq)}?t=${Date.now()}`,{cache:'no-store'});
-      if(response.status===404)break;
-      if(!response.ok)throw new Error(`status ${response.status}`);
-      state=await response.json();
+      const next=await readStatus(pending.token,seq);
+      if(!next)break;
+      state=next;
       seq+=1;
       pending.nextSeq=seq;
       pending.lastState=state;

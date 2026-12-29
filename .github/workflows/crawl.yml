@@ -16,13 +16,22 @@ permissions:
   contents: write
   issues: write
 
+env:
+  GH_TOKEN: ${{ github.token }}
+
 jobs:
   build:
     if: github.event_name == 'workflow_dispatch' || github.event.issue.user.login == github.repository_owner
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      GH_TOKEN: ${{ github.token }}
+    outputs:
+      token: ${{ steps.progress.outputs.token }}
+      issue_number: ${{ github.event.issue.number }}
+      title: ${{ steps.publish.outputs.title }}
+      page_url: ${{ steps.publish.outputs.page_url }}
+      filename: ${{ steps.publish.outputs.filename }}
+      size: ${{ steps.publish.outputs.size }}
+      release_url: ${{ steps.publish.outputs.release_url }}
     steps:
       - uses: actions/checkout@v4
       - name: Start progress
@@ -73,8 +82,8 @@ jobs:
           JOB_TOKEN: ${{ steps.progress.outputs.token }}
         run: python3 status_update.py "$JOB_TOKEN" running 92 "正在打包 EPUB" "文件已经生成，正在上传…"
       - name: Publish download
+        id: publish
         env:
-          ISSUE_NUMBER: ${{ github.event.issue.number }}
           JOB_TOKEN: ${{ steps.progress.outputs.token }}
         run: |
           if [ -n "$JOB_TOKEN" ]; then
@@ -107,14 +116,11 @@ jobs:
           content="$(base64 -w 0 "$manifest_next")"
           gh api --method PUT "repos/${GITHUB_REPOSITORY}/contents/web/releases.json" \
             -f message="Update EPUB download list" -f content="$content" -f sha="$manifest_sha" -f branch=main > /dev/null
-          if [ -n "$JOB_TOKEN" ]; then
-            EPUB_TITLE="🌸 $name" EPUB_URL="$page_url" EPUB_FILENAME="$filename" EPUB_SIZE="$size" \
-              python3 status_update.py "$JOB_TOKEN" done 100 "制作完成" "整本 EPUB 已经做好，下方可以下载。"
-          fi
-          if [ -n "$ISSUE_NUMBER" ]; then
-            gh issue comment "$ISSUE_NUMBER" --body "🌸 制作完成，点这里下载： $url"
-          fi
-          gh workflow run deploy-pages.yml --ref main
+          echo "title=🌸 $name" >> "$GITHUB_OUTPUT"
+          echo "page_url=$page_url" >> "$GITHUB_OUTPUT"
+          echo "filename=$filename" >> "$GITHUB_OUTPUT"
+          echo "size=$size" >> "$GITHUB_OUTPUT"
+          echo "release_url=$url" >> "$GITHUB_OUTPUT"
       - name: Upload EPUB to Jianguoyun
         env:
           NUTSTORE_URL: ${{ secrets.JIANGUOYUN_WEBDAV_URL }}
@@ -138,3 +144,66 @@ jobs:
         env:
           JOB_TOKEN: ${{ steps.progress.outputs.token }}
         run: python3 status_update.py "$JOB_TOKEN" failed 100 "制作失败" "云端抓取没有成功，进度已经停止，可以点下面重新提交。"
+
+  deploy:
+    needs: build
+    if: needs.build.result == 'success'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: web
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4
+      - name: Report deploy failure
+        if: failure() && needs.build.outputs.token != ''
+        env:
+          JOB_TOKEN: ${{ needs.build.outputs.token }}
+        run: python3 status_update.py "$JOB_TOKEN" failed 100 "网页发布失败" "EPUB 已经生成，但网页发布没有成功；请重新提交一次。"
+
+  finalize:
+    needs: [build, deploy]
+    if: needs.build.result == 'success' && needs.deploy.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Finish task
+        env:
+          JOB_TOKEN: ${{ needs.build.outputs.token }}
+          ISSUE_NUMBER: ${{ needs.build.outputs.issue_number }}
+          EPUB_TITLE: ${{ needs.build.outputs.title }}
+          EPUB_URL: ${{ needs.build.outputs.page_url }}
+          EPUB_FILENAME: ${{ needs.build.outputs.filename }}
+          EPUB_SIZE: ${{ needs.build.outputs.size }}
+        run: |
+          if [ -n "$JOB_TOKEN" ]; then
+            python3 status_update.py "$JOB_TOKEN" done 100 "制作完成" "整本 EPUB 已经做好，下方可以下载。"
+          fi
+          if [ -n "$ISSUE_NUMBER" ]; then
+            gh issue comment "$ISSUE_NUMBER" --body "🌸 制作完成，点这里下载： ${{ needs.build.outputs.release_url }}"
+          fi
+      - name: Report finish failure
+        if: failure() && needs.build.outputs.token != ''
+        env:
+          JOB_TOKEN: ${{ needs.build.outputs.token }}
+        run: python3 status_update.py "$JOB_TOKEN" failed 100 "制作失败" "网页已经发布，但完成状态没有写入；请重新提交一次。"
