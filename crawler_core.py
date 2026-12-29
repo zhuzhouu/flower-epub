@@ -646,7 +646,16 @@ p {
 
 async def crawl(book, job_id):
     async with async_playwright() as p:
-        browser = await p.chromium.launch(headless=True, args=["--disable-blink-features=AutomationControlled"])
+        launch_options = {
+            "headless": True,
+            "args": ["--disable-blink-features=AutomationControlled"],
+        }
+        channel = os.environ.get("PLAYWRIGHT_CHANNEL", "").strip()
+        if channel:
+            # GitHub's Ubuntu runner already ships Google Chrome.  Using it
+            # avoids downloading another browser on every single book task.
+            launch_options["channel"] = channel
+        browser = await p.chromium.launch(**launch_options)
         try:
             title, author, catalog = await crawl_catalog(browser, book, job_id)
             update(job_id, title=title, author=author, total=len(catalog), message=f"目录完成，共 {len(catalog)} 章")

@@ -18,6 +18,8 @@ permissions:
 
 env:
   GH_TOKEN: ${{ github.token }}
+  PLAYWRIGHT_CHANNEL: chrome
+  PIP_DEFAULT_TIMEOUT: "30"
 
 jobs:
   build:
@@ -47,12 +49,29 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Install crawler
+      - name: Install crawler and runtime
+        timeout-minutes: 6
+        env:
+          JOB_TOKEN: ${{ steps.progress.outputs.token }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y pandoc
-          python -m pip install -r requirements.txt
-          python -m playwright install --with-deps chromium
+          if [ -n "$JOB_TOKEN" ]; then
+            python3 status_update.py "$JOB_TOKEN" running 14 "正在安装抓取程序" "第一次准备运行环境，请稍等片刻…"
+          fi
+          python -m pip install --disable-pip-version-check --retries 3 -r requirements.txt
+          if [ -n "$JOB_TOKEN" ]; then
+            python3 status_update.py "$JOB_TOKEN" running 19 "浏览器已经就绪" "正在准备 EPUB 排版工具…"
+          fi
+          mkdir -p "$RUNNER_TEMP/pandoc"
+          curl --fail --location --silent --show-error \
+            --retry 3 --retry-delay 2 --max-time 180 \
+            "https://github.com/jgm/pandoc/releases/download/3.6.4/pandoc-3.6.4-linux-amd64.tar.gz" \
+            -o "$RUNNER_TEMP/pandoc.tar.gz"
+          tar -xzf "$RUNNER_TEMP/pandoc.tar.gz" -C "$RUNNER_TEMP/pandoc" --strip-components=1
+          echo "$RUNNER_TEMP/pandoc/bin" >> "$GITHUB_PATH"
+          "$RUNNER_TEMP/pandoc/bin/pandoc" --version | head -n 1
+          if [ -n "$JOB_TOKEN" ]; then
+            python3 status_update.py "$JOB_TOKEN" running 24 "排版工具已经就绪" "全部工具准备完成，马上开始抓取…"
+          fi
       - name: Mark crawler ready
         if: steps.progress.outputs.token != ''
         env:
