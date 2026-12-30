@@ -153,16 +153,17 @@ jobs:
           file="$(find dist -maxdepth 1 -name '*.epub' ! -name 'flower-[0-9]*.epub' -print -quit)"
           name="$(basename "$file" .epub)"
           filename="${name}.epub"
-          encoded="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$filename")"
+          encoded="$(python3 -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1], safe=""))' "$filename")"
           base="${NUTSTORE_URL%/}"
-          curl --fail --silent --show-error --retry 3 --retry-delay 2 \
+          curl --globoff --fail --silent --show-error \
+            --connect-timeout 20 --max-time 120 --retry 3 --retry-delay 2 \
             --user "${NUTSTORE_USER}:${NUTSTORE_PASS}" \
             --upload-file "$file" "${base}/books/${encoded}" -o /dev/null
       - name: Report failure
         if: (failure() || cancelled()) && steps.progress.outputs.token != ''
         env:
           JOB_TOKEN: ${{ steps.progress.outputs.token }}
-        run: python3 status_update.py "$JOB_TOKEN" failed 100 "制作失败" "云端抓取没有成功，进度已经停止，可以点下面重新提交。"
+        run: python3 status_update.py "$JOB_TOKEN" failed 100 "制作失败" "制作流程没有成功，进度已经停止，可以点下面重新提交。"
 
   deploy:
     needs: build
