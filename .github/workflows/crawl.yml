@@ -34,6 +34,7 @@ jobs:
       filename: ${{ steps.publish.outputs.filename }}
       size: ${{ steps.publish.outputs.size }}
       release_url: ${{ steps.publish.outputs.release_url }}
+      asset_url: ${{ steps.publish.outputs.asset_url }}
     steps:
       - uses: actions/checkout@v4
       - name: Start progress
@@ -141,6 +142,7 @@ jobs:
           echo "filename=$filename" >> "$GITHUB_OUTPUT"
           echo "size=$size" >> "$GITHUB_OUTPUT"
           echo "release_url=$url" >> "$GITHUB_OUTPUT"
+          echo "asset_url=$asset_url" >> "$GITHUB_OUTPUT"
       - name: Upload EPUB to Jianguoyun
         env:
           NUTSTORE_URL: ${{ secrets.JIANGUOYUN_WEBDAV_URL }}
@@ -160,6 +162,16 @@ jobs:
             --connect-timeout 20 --max-time 120 --retry 3 --retry-delay 2 \
             --user "${NUTSTORE_USER}:${NUTSTORE_PASS}" \
             --upload-file "$file" "${base}/books/${encoded}" -o /dev/null
+      - name: Mark ready after Jianguoyun upload
+        if: steps.progress.outputs.token != ''
+        env:
+          JOB_TOKEN: ${{ steps.progress.outputs.token }}
+          EPUB_TITLE: ${{ steps.publish.outputs.title }}
+          EPUB_URL: ${{ steps.publish.outputs.asset_url }}
+          EPUB_FILENAME: ${{ steps.publish.outputs.filename }}
+          EPUB_SIZE: ${{ steps.publish.outputs.size }}
+        run: |
+          python3 status_update.py "$JOB_TOKEN" done 100 "制作完成" "坚果云已上传完成，整本 EPUB 可以直接下载。"
       - name: Report failure
         if: (failure() || cancelled()) && steps.progress.outputs.token != ''
         env:
@@ -177,7 +189,7 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url || steps.deploy_first.outputs.page_url }}
     permissions:
-      contents: write
+      contents: read
       pages: write
       id-token: write
     steps:
@@ -201,11 +213,6 @@ jobs:
         id: deployment
         if: steps.deploy_first.outcome == 'failure'
         uses: actions/deploy-pages@v4
-      - name: Report deploy failure
-        if: failure() && needs.build.outputs.token != ''
-        env:
-          JOB_TOKEN: ${{ needs.build.outputs.token }}
-        run: python3 status_update.py "$JOB_TOKEN" failed 100 "网页发布失败" "EPUB 已经生成，但网页发布没有成功；请重新提交一次。"
 
   finalize:
     needs: [build, deploy]
@@ -220,21 +227,8 @@ jobs:
           ref: main
       - name: Finish task
         env:
-          JOB_TOKEN: ${{ needs.build.outputs.token }}
           ISSUE_NUMBER: ${{ needs.build.outputs.issue_number }}
-          EPUB_TITLE: ${{ needs.build.outputs.title }}
-          EPUB_URL: ${{ needs.build.outputs.page_url }}
-          EPUB_FILENAME: ${{ needs.build.outputs.filename }}
-          EPUB_SIZE: ${{ needs.build.outputs.size }}
         run: |
-          if [ -n "$JOB_TOKEN" ]; then
-            python3 status_update.py "$JOB_TOKEN" done 100 "制作完成" "整本 EPUB 已经做好，下方可以下载。"
-          fi
           if [ -n "$ISSUE_NUMBER" ]; then
             gh issue comment "$ISSUE_NUMBER" --body "🌸 制作完成，点这里下载： ${{ needs.build.outputs.release_url }}"
           fi
-      - name: Report finish failure
-        if: failure() && needs.build.outputs.token != ''
-        env:
-          JOB_TOKEN: ${{ needs.build.outputs.token }}
-        run: python3 status_update.py "$JOB_TOKEN" failed 100 "制作失败" "网页已经发布，但完成状态没有写入；请重新提交一次。"
