@@ -1,6 +1,15 @@
 [
   {
     "name": "🌸 互利[gl] By Fumes",
+    "url": "https://zhuzhouu.github.io/flower-epub/books/flower-52729408011.epub",
+    "filename": "互利[gl] By Fumes.epub",
+    "releaseUrl": "https://github.com/zhuzhouu/flower-epub/releases/download/epub-52729408011-1/flower-52729408011.epub",
+    "size": 593646,
+    "tag": "epub-52729408011-1",
+    "publishedAt": "2026-12-30T10:20:28Z"
+  },
+  {
+    "name": "🌸 互利[gl] By Fumes",
     "url": "https://zhuzhouu.github.io/flower-epub/books/flower-52728573377.epub",
     "filename": "互利[gl] By Fumes.epub",
     "releaseUrl": "https://github.com/zhuzhouu/flower-epub/releases/download/epub-52728573377-1/flower-52728573377.epub",
@@ -169,12 +178,5 @@
     "size": 587669,
     "tag": "epub-52128824585-1",
     "publishedAt": "2026-12-27T15:19:31Z"
-  },
-  {
-    "name": "🌸 死对头今天认输了吗？",
-    "url": "https://github.com/zhuzhouu/flower-epub/releases/download/epub-52121405101-1/flower-52121405101.epub",
-    "size": 306067,
-    "tag": "epub-52121405101-1",
-    "publishedAt": "2026-12-27T14:18:50Z"
   }
 ]
