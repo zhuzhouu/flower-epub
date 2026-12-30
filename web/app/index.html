@@ -253,17 +253,42 @@ setInterval(updateElapsed,1000);
 
 async function readStatus(token,seq){
   const stamp=Date.now();
+  const credential=savedToken();
+  const headers={Accept:'application/vnd.github.raw+json'};
+  if(credential)headers.Authorization=`Bearer ${credential}`;
+  let response=null;
+  try{
+    response=await fetch(`${STATUS_API(token,seq)}?ref=main&t=${stamp}`,{
+      cache:'no-store',
+      headers
+    });
+    if((response.status===401||response.status===403)&&credential){
+      delete headers.Authorization;
+      response=await fetch(`${STATUS_API(token,seq)}?ref=main&t=${stamp}`,{
+        cache:'no-store',
+        headers
+      });
+    }
+    if(response.ok)return await response.json();
+  }catch(e){}
   try{
     const raw=await fetch(`${STATUS_RAW(token,seq)}?t=${stamp}`,{cache:'no-store'});
     if(raw.ok)return await raw.json();
+    if(raw.status===404)return null;
   }catch(e){}
-  const response=await fetch(`${STATUS_API(token,seq)}?ref=main&t=${stamp}`,{
-    cache:'no-store',
-    headers:{Accept:'application/vnd.github.raw+json'}
-  });
-  if(response.status===404)return null;
-  if(!response.ok)throw new Error(`status ${response.status}`);
-  return response.json();
+  if(response&&response.status===404)return null;
+  throw new Error(`status ${response?response.status:'network'}`);
+}
+
+async function readPublishedTask(token){
+  try{
+    const response=await fetch(`${MANIFEST}?t=${Date.now()}`,{cache:'no-store'});
+    if(!response.ok)return null;
+    const list=await response.json();
+    return list.find(item=>item&&item.jobToken===token)||null;
+  }catch(e){
+    return null;
+  }
 }
 
 async function pollTask(){
@@ -286,6 +311,17 @@ async function pollTask(){
       pending.nextSeq=seq;
       pending.lastState=state;
       savePending(pending);
+    }
+    if(!(state&&state.done&&!state.failed)){
+      const published=await readPublishedTask(pending.token);
+      if(published){
+        state={
+          token:pending.token,status:'done',failed:false,done:true,
+          percent:100,stage:'制作完成',message:'整本 EPUB 已经做好，下方可以下载。',
+          title:published.name,url:published.url,
+          filename:published.filename||'',size:Number(published.size)||0
+        };
+      }
     }
     if(!state){
       const waited=(Date.now()-pending.startedAt)/1000;
