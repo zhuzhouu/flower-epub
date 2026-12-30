@@ -1,6 +1,15 @@
 [
   {
     "name": "🌸 温郁金 By 长知怨",
+    "url": "https://zhuzhouu.github.io/flower-epub/books/flower-52754134584.epub",
+    "filename": "温郁金 By 长知怨.epub",
+    "releaseUrl": "https://github.com/zhuzhouu/flower-epub/releases/download/epub-52754134584-1/flower-52754134584.epub",
+    "size": 267627,
+    "tag": "epub-52754134584-1",
+    "publishedAt": "2026-12-30T12:55:25Z"
+  },
+  {
+    "name": "🌸 温郁金 By 长知怨",
     "url": "https://zhuzhouu.github.io/flower-epub/books/flower-52753312041.epub",
     "filename": "温郁金 By 长知怨.epub",
     "releaseUrl": "https://github.com/zhuzhouu/flower-epub/releases/download/epub-52753312041-1/flower-52753312041.epub",
@@ -169,14 +178,5 @@
     "size": 72585,
     "tag": "epub-52132583797-1",
     "publishedAt": "2026-12-27T15:48:23Z"
-  },
-  {
-    "name": "🌸 登高（gl_纯百）",
-    "url": "https://zhuzhouu.github.io/flower-epub/books/flower-52130749939.epub",
-    "filename": "登高（gl_纯百）.epub",
-    "releaseUrl": "https://github.com/zhuzhouu/flower-epub/releases/download/epub-52130749939-1/flower-52130749939.epub",
-    "size": 587668,
-    "tag": "epub-52130749939-1",
-    "publishedAt": "2026-12-27T15:34:30Z"
   }
 ]
