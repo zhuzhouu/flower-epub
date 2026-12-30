@@ -1,5 +1,15 @@
 [
   {
+    "name": "🌸 互利[gl] By Fumes",
+    "url": "https://zhuzhouu.github.io/flower-epub/books/flower-52786805039.epub",
+    "filename": "互利[gl] By Fumes.epub",
+    "releaseUrl": "https://github.com/zhuzhouu/flower-epub/releases/download/epub-52786805039-1/flower-52786805039.epub",
+    "size": 593644,
+    "tag": "epub-52786805039-1",
+    "publishedAt": "2026-12-30T16:02:52Z",
+    "jobToken": "FLOWER-nutstore100-0428f898"
+  },
+  {
     "name": "🌸 温郁金 By 长知怨",
     "url": "https://zhuzhouu.github.io/flower-epub/books/flower-52786040499.epub",
     "filename": "温郁金 By 长知怨.epub",
@@ -170,14 +180,5 @@
     "size": 459176,
     "tag": "epub-52295910194-1",
     "publishedAt": "2026-12-28T12:35:32Z"
-  },
-  {
-    "name": "🌸 改造校霸的九十九种姿势",
-    "url": "https://zhuzhouu.github.io/flower-epub/books/flower-52231232973.epub",
-    "filename": "改造校霸的九十九种姿势.epub",
-    "releaseUrl": "https://github.com/zhuzhouu/flower-epub/releases/download/epub-52231232973-1/flower-52231232973.epub",
-    "size": 115090,
-    "tag": "epub-52231232973-1",
-    "publishedAt": "2026-12-28T05:27:09Z"
   }
 ]
