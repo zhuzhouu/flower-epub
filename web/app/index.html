@@ -179,7 +179,10 @@ async function submitToGithub(){
     return;
   }
   const jobToken=makeToken();
-  savePending({url,token:jobToken,startedAt:Date.now(),nextSeq:1,lastState:null,done:false,success:false});
+  const startedAt=Date.now();
+  savePending({url,token:jobToken,startedAt,nextSeq:1,lastState:null,done:false,success:false});
+  taskStart=startedAt;
+  paintProgress(4,'正在提交','正在把任务提交到 GitHub…','已等待 0 秒');
   $('retry').style.display='none';
   $('retry').textContent='重新提交这本书';
   const title='🌸 EPUB：'+url;
@@ -322,10 +325,8 @@ async function pollTask(){
     }
     paintProgress(state.percent||10,state.stage||'云端处理中',state.message||'云端正在处理，请稍等…','');
   }catch(e){
-    if(progressActive){
-      const oldPercent=parseInt($('progressPercent').textContent,10)||8;
-      paintProgress(oldPercent,'继续等待中','暂时还没有收到进度，正在自动重试…','进度不会丢失，请稍等。');
-    }
+    const oldPercent=parseInt($('progressPercent').textContent,10)||4;
+    paintProgress(oldPercent,'正在连接云端','暂时还没有收到进度，正在自动重试…','进度不会丢失，请稍等。');
   }
 }
 async function resumeTask(){
@@ -370,7 +371,13 @@ function resetPageState(){
   taskStart=0;
   idleStatus();
 }
-window.addEventListener('pageshow',resetPageState);
+window.addEventListener('pageshow',event=>{
+  if(event.persisted){
+    resumeTask();
+  }else{
+    resetPageState();
+  }
+});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)resumeTask()});
 resetPageState();
 </script></body></html>
