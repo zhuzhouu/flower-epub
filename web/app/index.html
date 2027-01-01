@@ -69,7 +69,7 @@ const STATUS_API=(token,seq)=>`https://api.github.com/repos/${owner}/${repo}/con
 const STORE='flower_epub_pending_v2';
 const HISTORY='flower_epub_history_v1';
 const TOKEN_KEY='flower_epub_github_token_v1';
-let pending=null, pollTimer=null, progressActive=false, taskStart=0;
+let pending=null, pollTimer=null, refreshTimer=null, progressActive=false, taskStart=0;
 let books=[];
 let historyOpen=false;
 
@@ -346,7 +346,8 @@ async function pollTask(){
       renderBooks();
       paintProgress(100,'制作完成','🌸 整本 EPUB 已经做好，下方可以下载！','已经完成');
       $('status').textContent='🌸 这本小说已经制作完成';
-      $('helper').textContent='在下面的下载卡片里点“下载 EPUB”。';
+      $('helper').textContent='已保存到历史记录，正在刷新页面…';
+      if(!refreshTimer)refreshTimer=setTimeout(()=>location.reload(),1200);
       await loadBooks(true);
       return;
     }
